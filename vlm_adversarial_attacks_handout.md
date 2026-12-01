@@ -17,7 +17,7 @@ meaning no pixel channel can change by more than $\epsilon$ (with the image scal
 FGSM is the simplest gradient-based attack: take **one step** in the direction that most quickly increases the loss. For an untargeted attack,
 
 $$
-x_{adv}=\operatorname{clip}_{[0,1]}\bigl(x+\epsilon\,\operatorname{sign}(\nabla_x L(x,y))\bigr).
+x_{adv}=\text{clip}_{[0,1]}\bigl(x+\epsilon\,\text{sign}(\nabla_x L(x,y))\bigr).
 $$
 
 Intuition: the gradient tells us which tiny change to each pixel makes the model less confident in the correct answer; the sign keeps every pixel change at its maximum allowed magnitude. FGSM is fast and is a useful baseline, but its single step often finds weaker examples than iterative attacks.
@@ -27,17 +27,17 @@ Intuition: the gradient tells us which tiny change to each pixel makes the model
 BIM repeats small FGSM-like steps instead of taking one large step. Starting with $x^{(0)}=x$,
 
 $$
-x^{(k+1)}=\operatorname{clip}_{x,\epsilon}\!\left(x^{(k)}+\alpha\,\operatorname{sign}(\nabla_x L(x^{(k)},y))\right),
+x^{(k+1)}=\text{clip}_{x,\epsilon}\!\left(x^{(k)}+\alpha\,\text{sign}(\nabla_x L(x^{(k)},y))\right),
 $$
 
-where $\alpha$ is a small step size and $\operatorname{clip}_{x,\epsilon}$ keeps the result within $\epsilon$ of the original image (and within valid pixel bounds). Recomputing the gradient after each step lets BIM adjust course, so it is normally stronger than FGSM under the same budget.
+where $\alpha$ is a small step size and $\text{clip}_{x,\epsilon}$ keeps the result within $\epsilon$ of the original image (and within valid pixel bounds). Recomputing the gradient after each step lets BIM adjust course, so it is normally stronger than FGSM under the same budget.
 
 ## 3. Projected Gradient Descent (PGD)
 
 PGD is the standard robust-evaluation version of iterative gradient attack. Each update takes a gradient step and then **projects** the image back into the allowed perturbation set:
 
 $$
-x^{(k+1)}=\Pi_{\mathcal{B}_\epsilon(x)}\!\left(x^{(k)}+\alpha\,\operatorname{sign}(\nabla_x L(x^{(k)},y))\right).
+x^{(k+1)}=\Pi_{\mathcal{B}_\epsilon(x)}\!\left(x^{(k)}+\alpha\,\text{sign}(\nabla_x L(x^{(k)},y))\right).
 $$
 
 For $L_\infty$ attacks, this projection is essentially the clipping used in BIM. In practice, PGD often uses a random starting point inside the budget ball and may use multiple restarts. BIM and $L_\infty$-PGD can therefore look nearly identical; “PGD” usually emphasizes explicit projection, random restarts, and a stronger search for a worst-case example.
