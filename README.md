@@ -1,66 +1,279 @@
-# adversarial-attacks-for-vision-language-models
+# Adversarial Attacks for Vision-Language Models
 
-## JPEG preprocessing defense
+CS 553 final project investigating how image preprocessing affects the robustness
+of vision-language models (VLMs). We compare clean and attacked images, with and
+without defenses, using answer accuracy, attack success rate (ASR), and latency.
+The study includes attackers that account for the defense, rather than treating
+preprocessing as an unknown step.
 
-Issue #5 adds a model-independent JPEG defense. Apply it to RGB image tensors
-in `[0,1]` **before** the model's resize/normalization/patching steps:
+[Issues and assignments](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues)
+· [Milestones](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/milestones)
+· [Shared project notes](https://docs.google.com/document/d/1lLsGd_iiJ8bSmC4AHY-HXtcm_U4JPGszCog_OEpvleg/edit)
+· [Paper workspace](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/4)
+· [VLM attack primer](vlm_adversarial_attacks_handout.md)
+
+## Current status
+
+The repository is under active development. This checkout contains the shared
+image-defense interface, JPEG compression, Gaussian blur, bit-depth reduction,
+and their automated tests. Model loading, data preparation, attacks, metrics,
+and the experiment runner are tracked in the issues and are not implemented yet.
+
+The instructions below let you run the existing modules. The experiment workflow
+and outputs described later are the planned end-to-end system; there are no
+baseline accuracy or robustness results to reproduce yet.
+
+## Research scope
+
+The November 30 meeting revised the original proposal around the available GPU
+memory. Updated model and compute decisions are recorded in
+[the profiling issue](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/2)
+and [the model-pipeline issue](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/8).
+
+| Component | Current plan |
+| --- | --- |
+| White-box target | `Qwen/Qwen2.5-VL-3B-Instruct` in bf16; preserve gradients to image pixels |
+| Transfer/evaluation target | `llava-hf/llava-1.5-7b-hf` in 4-bit NF4; inference only |
+| Primary dataset | VQA v2 validation; approximately 200 experiment examples and a separate 50-example development subset |
+| Gradient attacks | FGSM, BIM, and PGD against Qwen |
+| Transfer attacks | CLIP-based spectral/embedding disruption and the planned surrogate ensemble |
+| Defenses | JPEG, Gaussian blur, bit-depth reduction, and planned random resizing/padding |
+| Adaptive evaluation | BPDA for JPEG/bit depth, gradients through blur, EOT for stochastic resizing |
+
+The dataset loader, fixed example IDs, scoring implementation, and model
+forward/backward feasibility still need to be established. Dataset IDs, questions,
+and all ten human answers must be preserved so every condition uses the same
+examples. Use the development subset for debugging and tuning, separately from
+final evaluation. See [#3](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/3).
+
+Attack epsilon is measured in `[0,1]` pixel space. The updated attack plan uses
+`{2,4,8}/255`; PGD step counts and the full grid remain subject to measured
+runtime. The starting plan is PGD with 20–50 steps and EOT with five samples;
+adaptive runs initially target `8/255`. Current issues take precedence
+over older defaults in the issue-bootstrap script or background documents.
+
+Crafting attacks on LLaVA's exact CLIP encoder is a **gray-box** setting; using a
+different surrogate encoder is a transfer/black-box setting with respect to the
+target. Qwen does not share LLaVA's CLIP vision tower. See
+[#13](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/13).
+
+Captioning, CTP backdoor experiments, and additional model variants are stretch
+work. A reduction from four defenses to two is a fallback if time requires it;
+no reduced set has been selected here.
+
+## Repository layout
+
+```text
+src/
+  models/       Model loading, answer generation, differentiable image inputs (planned)
+  attacks/      Gradient attacks and CLIP transfer methods (planned)
+  defenses/     Shared interface; JPEG, Gaussian blur, bit-depth reduction
+  eval/         Dataset loading, VQA scoring, ASR, latency measurement (planned)
+tests/          Automated defense tests, including conditional CUDA checks
+configs/        Experiment YAML configurations (currently a placeholder)
+scripts/        Planned experiment, aggregation, and figure entry points
+  setup/        Historical GitHub issue/label/milestone bootstrap script
+notebooks/      Exploratory work and validation notebooks (currently a placeholder)
+data/           Generated/downloaded data (currently a placeholder; ignored by Git)
+results/        Generated outputs (currently a placeholder; ignored by Git)
+pyproject.toml  Package metadata and dependency declarations
+uv.lock         Locked dependency resolution
+requirements.txt  Exported pinned dependencies
+```
+
+The import package is `src`; the project/package distribution is named
+`vlm-adversarial`. The setup script creates GitHub planning items, not model or
+experiment environments. Do not run it as part of normal setup.
+
+## Get started
+
+Clone the repository and run commands from its root:
+
+```bash
+git clone https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models.git
+cd adversarial-attacks-for-vision-language-models
+```
+
+### Run the available defenses locally
+
+For a small, isolated CPU environment, use Python 3.11 or 3.12 and install only
+the dependencies needed by the existing defense modules:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install torch numpy pillow
+python -W error -m unittest discover -s tests -v
+```
+
+Use `python3.11` instead if that is the installed interpreter. No model weights,
+dataset downloads, or additional test runner are required. CUDA tests skip when
+no CUDA GPU is available. This minimal environment is for defense development;
+it does not install the full model/attack stack or reproduce the lockfile.
+
+### Full declared project environment
+
+For full-stack development, use the project environment defined by
+`pyproject.toml` and `uv.lock`, with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv sync --locked
+uv run python -c "import src"
+uv run python -m unittest discover -s tests -v
+```
+
+The project declares Python `>=3.11,<3.13`; `.python-version` selects 3.11. Full
+model experiments target the Linux/GPU course environment. Keep changes to the
+manifest, lockfile, and exported requirements consistent; do not edit the
+exported dependency list independently. Full-stack installation and model
+execution are separate checks from the defense-module tests.
+
+## Use the defense modules
 
 ```python
 import torch
-from src.defenses import JPEGDefense
+from src.defenses import JPEGDefense, GaussianBlurDefense, BitDepthDefense
 
-x = torch.rand(2, 3, 336, 336)  # Example size; other positive H/W work too.
-defense = JPEGDefense(quality=75)
-x_defended = defense.defend(x)  # defense(x) is equivalent.
+# Arbitrary example dimensions; the defenses do not impose a model resolution.
+x = torch.rand(2, 3, 17, 29)
+defenses = {
+    "jpeg": JPEGDefense(quality=75),
+    "blur": GaussianBlurDefense(sigma=1.0),
+    "bit_depth": BitDepthDefense(bits=4),
+}
+for name, defense in defenses.items():
+    defended = defense.defend(x)  # defense(x) is also supported.
+    print(name, defended.shape, defended.dtype, defended.device)
 ```
 
-`Defense` is the shared protocol with a `defend(x)` method. Inputs must be
-finite, strided tensors shaped `(B,3,H,W)`, with positive batch/height/width,
-values in `[0,1]`, and dtype float16, bfloat16, float32 or float64. The output
-preserves shape, dtype and device, owns its pixels, and leaves the input unchanged.
-Invalid types/dtypes raise `TypeError`; invalid shapes/values raise `ValueError`.
+`Defense` defines the shared `defend(x)` method. Inputs are finite, strided RGB
+batches shaped `(B,3,H,W)`, with positive dimensions, floating dtype
+`float16`, `bfloat16`, `float32`, or `float64`, and pixel values in `[0,1]`.
+Outputs preserve shape, dtype, and device without modifying the input.
+Noncontiguous tensors are supported. Invalid types/dtypes raise `TypeError`;
+invalid shapes/values raise `ValueError`.
 
-Project qualities are **50, 75 and 90** (default 75); the API accepts Python
-integers from 1 to 100, excluding booleans. Each image is independently rounded
-to 8-bit RGB using nearest rounding with ties to even. Float16/bfloat16 inputs
-use float32 during conversion; float64 retains its precision. Pillow performs an
-in-memory JPEG round trip with explicit 4:2:0 subsampling (`subsampling=2`),
-`optimize=False`, and `progressive=False`. Encoding/decoding runs on CPU and
-accelerator inputs are transferred back afterward. Any later latency measurement
-must include these transfers. Codec versions can affect decoded results; record
-Python, PyTorch, NumPy, Pillow and JPEG-library versions with experiments.
+Apply a defense in pixel space **before** the model-specific normalization and
+patching path, preserving the image-resolution policy used for the experiment.
+The model wrappers and shared canonical-image preparation are still planned in
+[#8](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/8)
+and [#12](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/12).
 
-JPEG is lossy even at quality 100. It is also **nondifferentiable**: a grad-enabled
-input is accepted, but the output is detached. Adaptive attacks must wrap the
-real forward defense with BPDA (the later adaptive-attack ticket). Do not use this
-module alone inside an attack loop expecting pixel gradients. It does not resize
-images, apply model normalization, or make claims about robustness.
+| Defense | Settings | Execution and gradient behavior |
+| --- | --- | --- |
+| `JPEGDefense` | Quality 50/75/90; default 75; API accepts integer 1–100 | Pillow RGB JPEG on CPU, then restore device; detached output; later BPDA required |
+| `GaussianBlurDefense` | Sigma 0.5/1.0/1.5; default 1.0; kernels 5/7/11 | PyTorch on the input device; real gradients retained |
+| `BitDepthDefense` | 3/4/5 bits; default 4 | PyTorch on the input device; detached output; later BPDA required |
 
-## Focused tests and JupyterHub smoke check
+JPEG rounds to 8-bit pixels using ties to even, with explicit 4:2:0 subsampling,
+`optimize=False`, and `progressive=False`. It is lossy even at quality 100;
+include CPU/device transfers when measuring its latency.
 
-From the repository root in a Python 3.11 or 3.12 environment with PyTorch,
-NumPy and Pillow installed:
+Blur uses normalized separable, per-channel Gaussian kernels with radius
+`ceil(3*sigma)`, replicate padding, and a final clamp for numerical overshoot.
+It supports one-pixel axes, does not quantize inputs, and disables ambient
+autocast to preserve its working precision.
+
+Bit-depth reduction uses `round(x*(2**bits-1))/(2**bits-1)`, with ties to even.
+CPU/CUDA division can differ in the last floating-point bit; tests require the
+same quantization bins. All three defenses promote float16/bfloat16 working
+values to float32 and retain float64 precision. Blur sigma and bit-depth APIs
+accept only the listed experiment presets.
+
+These border, kernel-truncation, and rounding policies are explicit
+implementation choices, not a claim of exact reproduction of a paper's settings.
+
+## Validate on course JupyterHub
+
+Start the **PyTorch notebook image** with **one GPU** for CUDA validation, open a
+terminal, and run the test command from the repository root using the intended
+Python environment. For an already configured kernel, use that kernel's
+interpreter; do not replace the image's PyTorch just to run the module tests.
 
 ```bash
-python -m unittest discover -s tests -v
-python -c "from src.defenses import JPEGDefense; import torch; print(JPEGDefense()(torch.rand(1, 3, 17, 29)).shape)"
+python -W error -m unittest discover -s tests -v
+python -c "import sys, torch, numpy, PIL; from PIL import features; print('Python:', sys.version); print('PyTorch:', torch.__version__, 'CUDA:', torch.version.cuda, 'available:', torch.cuda.is_available()); print('NumPy:', numpy.__version__, 'Pillow:', PIL.__version__, 'JPEG:', features.version('jpg'))"
 ```
 
-The tests use synthetic images and a separate Pillow reference. They cover all
-three project qualities, actual compression, quantization, RGB/batch behavior,
-dtype/device preservation, input immutability, unusual sizes/layouts, validation,
-and the gradient boundary. CUDA checks skip explicitly when unavailable.
-No model weights, dataset downloads, or additional test-runner dependency are needed.
+The current defense suite has been checked on an A100 MIG `1g.10gb` slice:
+**44 tests passed with no skips**, plus 24 additional CUDA checks across the blur
+and bit-depth settings/dtypes. Gaussian gradients and autocast behavior are
+covered, and JPEG regression checks remain included.
 
-For a course JupyterHub check, run these same commands from the repository root
-in the team's configured environment, using the notebook kernel's interpreter
-if running from a notebook. Verify CUDA is detected before treating the CUDA test
-as passed. Record the command output and versions:
+That course image supplied Python 3.13.14, PyTorch 2.11.0+cu128, NumPy 2.4.6,
+and Pillow 12.3.0. It differs from the declared project environment. These results
+validate the modules on that image; they do not establish that the full locked
+environment installs there or that a VLM forward/backward pass fits.
 
-```bash
-python -c "import sys, torch, numpy, PIL; from PIL import features; print('Python:', sys.version); print('PyTorch:', torch.__version__, 'CUDA available:', torch.cuda.is_available()); print('NumPy:', numpy.__version__, 'Pillow:', PIL.__version__, 'JPEG:', features.version('jpg'))"
+Record the tested commit or local-file hashes, environment versions, GPU
+allocation, and skipped tests with each validation run. Passing module tests
+establishes implementation behavior, not VQA accuracy or robustness.
+
+## Planned experiment workflow
+
+The live issue plan defines the following end-to-end flow:
+
+1. Build the seeded VQA v2 subset and separate development split; retain IDs and
+   human answers. Load both target models and establish clean baselines
+   ([data](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/3),
+   [model pipelines](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/8),
+   [baseline](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/11)).
+2. Craft white-box attacks on Qwen and transfer attacks through the selected CLIP
+   surrogates. Save/reload adversarial images through the agreed 8-bit PNG path,
+   checking the pixel-space perturbation budget.
+3. Evaluate no-defense, standard-defense, and adaptive-defense conditions on the
+   same examples, prompts, decoding settings, precision, and seeds. Use BPDA/EOT
+   where required; measure clean-accuracy cost as well as attack outcomes.
+4. Run configurations through a resumable runner, saving per-example JSONL
+   incrementally. Generate non-adaptive attacks once and reuse them across
+   defenses; regenerate adaptive attacks for each relevant defense
+   ([#24](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/24)).
+5. Aggregate summaries and produce paper/slide figures, keeping reported numbers
+   tied to saved outputs ([white-box grid](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/29),
+   [transfer grid](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/30),
+   [figures](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/31)).
+
+Planned entry points are `scripts/run_experiment.py`, `scripts/aggregate.py`,
+and `scripts/make_figures.py`. They do not exist yet. Exact data-download,
+configuration, table, and figure reproduction commands will be added as those
+components land; completion is tracked in
+[#43](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/43).
+
+### Metrics and results
+
+The planned metrics are VQA v2 soft-answer accuracy with standard answer
+normalization, accuracy under attack, untargeted ASR over clean-correct examples
+(report its correctness rule and denominator), targeted ASR from normalized
+target matches, and synchronized/warmed-up latency. See
+[#9](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/9),
+[#10](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/10),
+and [#11](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/11).
+
+The current logging proposal is one JSONL row per example with fields:
+
+```text
+example_id, model, vision_encoder, attack, eps, steps, defense,
+defense_params, adaptive, prediction, vqa_acc, target_hit, latency_ms, seed
 ```
 
-Passing this suite validates the JPEG module. End-to-end model compatibility,
-clean accuracy, attack success rate and experiment timing belong to later
-evaluation tickets. A local CUDA skip does not establish JupyterHub validation.
+Final schema/aggregation remain part of the implementation work. VQA results must
+not be presented as directly comparable to the reference paper's e-commerce-agent
+ASRs. No model accuracy, ASR, or experiment-runtime results are claimed here.
+
+## Contributing and project references
+
+Use the current GitHub issues for assignment, dependencies, and scope. Work on a
+branch, submit a PR into `main` with `Closes #N`, and obtain a human review before
+merging. Keep tests under `tests/`; add focused behavioral and gradient checks
+when extending the defense interface. Record environment-specific limitations in
+PR validation notes.
+
+Do not commit model weights, checkpoints, downloaded images, or caches. `data/`
+and `results/` are currently ignored; committing the planned subset manifest or
+selected summaries will require an explicit tracked location/ignore exception.
+
+The [submitted proposal](https://drive.google.com/file/d/1AdLvF1Mz4icddpo3oqU7FCJ9xgmdiGST/view)
+provides the motivation and research references. The shared notes capture the
+November 30 revisions; current linked issues define implementation details and
+ownership. The proposal's older role/model descriptions are not the current task
+assignment list. The paper workspace is linked through its setup issue above.
