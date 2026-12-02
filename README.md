@@ -11,6 +11,9 @@ preprocessing as an unknown step.
 · [Shared project notes](https://docs.google.com/document/d/1lLsGd_iiJ8bSmC4AHY-HXtcm_U4JPGszCog_OEpvleg/edit)
 · [Paper workspace](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/4)
 · [VLM attack primer](vlm_adversarial_attacks_handout.md)
+· [Overleaf w/ Research Report Template](https://www.overleaf.com/project/6afe78b06e55f209374d9823/share#3e0e1eed2f9a2557724cbaa1d6b352b96cf674feb45a32a1) 
+· [Google Doc (WORK HERE)](https://docs.google.com/document/d/1lLsGd_iiJ8bSmC4AHY-HXtcm_U4JPGszCog_OEpvleg/edit?tab=t.za000lcq1gi3#heading=h.v6n6h5vjgph6)
+
 
 ## Current status
 
