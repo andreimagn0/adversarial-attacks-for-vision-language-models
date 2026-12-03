@@ -25,18 +25,18 @@ def canonicalize(pil_image: Image.Image, side: int = 336) -> torch.Tensor:
     """Offline, non-differentiable: PIL image -> uint8 tensor ``(3, side, side)``.
 
     Converts to RGB, resizes the **shortest side** to ``side`` with PIL BICUBIC
-    (aspect ratio kept, long side rounded), then **center crops** to
+    (aspect ratio kept, long side **truncated**), then **center crops** to
     ``side x side``. An image that is already ``side x side`` is not resampled.
-    This is the only place resizing happens, and it matches the interim
-    ``canonical_image`` of the #8 model wrappers pixel for pixel, so clean and
-    attacked examples start from the same image.
+    This is the only place resizing happens. It reproduces LLaVA's HF
+    ``CLIPImageProcessorPil`` pixel for pixel; the default torchvision-backed
+    processor differs by at most a couple of 8-bit levels. Rounding the long side
+    instead shifts the resample grid and changes most pixels of many images.
     """
     img = pil_image.convert("RGB")
     width, height = img.size
     if (width, height) != (side, side):
-        scale = side / min(width, height)
-        new_w = side if width <= height else max(side, round(width * scale))
-        new_h = side if height <= width else max(side, round(height * scale))
+        long_side = side * max(width, height) // min(width, height)
+        new_w, new_h = (side, long_side) if width <= height else (long_side, side)
         img = img.resize((new_w, new_h), Image.BICUBIC)
         left, top = (new_w - side) // 2, (new_h - side) // 2
         img = img.crop((left, top, left + side, top + side))

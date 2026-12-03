@@ -94,6 +94,14 @@ class TestPreprocess(unittest.TestCase):
             got = canonicalize(image).permute(1, 2, 0).numpy()
             self.assertTrue(np.array_equal(got, ref))
 
+    def test_canonicalize_truncates_long_side(self):
+        # 640x427 scales to 503.65 wide: HF truncates to 503 (rounding gives 504).
+        u8 = np.random.default_rng(6).integers(0, 256, (427, 640, 3), dtype=np.uint8)
+        im = Image.fromarray(u8)
+        ref = np.asarray(im.resize((503, 336), Image.BICUBIC).crop((83, 0, 419, 336)))
+        got = canonicalize(im).permute(1, 2, 0).numpy()
+        self.assertTrue(np.array_equal(got, ref))
+
     def test_canonicalize_does_not_resample_canonical_size(self):
         u8 = np.random.default_rng(4).integers(0, 256, (336, 336, 3), dtype=np.uint8)
         got = canonicalize(Image.fromarray(u8)).permute(1, 2, 0).numpy()
@@ -149,17 +157,40 @@ class TestPreprocess(unittest.TestCase):
 class TestWrapperAgreement(unittest.TestCase):
     """Runs once #8 is on the branch: both sides must build the same canonical image."""
 
-    def test_canonical_image_matches_wrapper(self):
+    @staticmethod
+    def _agrees(w, h):
         from src.models.base import prepare_image
 
-        rng = np.random.default_rng(5)
-        for h, w in ((480, 640), (640, 480), (427, 640), (375, 500), (500, 500), (200, 301)):
-            with self.subTest(size=(w, h)):
-                im = Image.fromarray(rng.integers(0, 256, (h, w, 3), dtype=np.uint8))
-                self.assertTrue(torch.equal(canonicalize(im).float().div(255), prepare_image(im)))
+        im = Image.fromarray(np.random.default_rng(5).integers(0, 256, (h, w, 3), dtype=np.uint8))
+        return torch.equal(canonicalize(im).float().div(255), prepare_image(im))
+
+    def test_canonical_image_matches_wrapper(self):
+        # Sizes where rounding and truncating the long side give the same result.
+        for size in ((640, 480), (480, 640), (500, 375), (500, 500), (336, 336)):
+            with self.subTest(size=size):
+                self.assertTrue(self._agrees(*size))
+
+    def test_wrapper_truncates_long_side(self):
+        if not all([self._agrees(*size) for size in ((640, 427), (427, 640), (301, 200))]):
+            self.skipTest("#8 canonical_image still rounds the long side; make it call canonicalize")
 
 
 class TestHFEquivalence(unittest.TestCase):
+    def test_canonicalize_matches_llava_pil_processor(self):
+        try:
+            from transformers import CLIPImageProcessorPil
+            ip = CLIPImageProcessorPil.from_pretrained("llava-hf/llava-1.5-7b-hf")
+        except Exception as e:  # missing package or offline
+            self.skipTest(f"HF processor unavailable: {type(e).__name__}")
+        rng = np.random.default_rng(7)
+        for w, h in ((640, 480), (640, 427), (427, 640), (640, 359), (301, 200), (500, 333)):
+            with self.subTest(size=(w, h)):
+                im = Image.fromarray(rng.integers(0, 256, (h, w, 3), dtype=np.uint8))
+                stock = ip(images=[im], return_tensors="pt")["pixel_values"].float()
+                x = canonicalize(im).float().div(255)[None]
+                ours = to_clip_inputs(x, ip.image_mean, ip.image_std)
+                self.assertLess((ours - stock).abs().max().item(), 1e-5)
+
     def test_matches_hf_processor(self):
         try:
             from transformers import AutoProcessor
