@@ -170,20 +170,26 @@ class TestMostCommonAnswer(unittest.TestCase):
 
 
 class TestLabelMasking(unittest.TestCase):
-    def test_only_answer_and_end_token_are_labelled(self):
-        processor = StubProcessor()
-        inputs, labels = _build_inputs(processor, "What is it?", "a dog", SIDE, SIDE)
-        kept = labels[0][labels[0] != -100].tolist()
-        self.assertEqual(kept, [ord(c) for c in "a dog"] + [END_ID])
-        n_masked = labels.shape[1] - len(kept)
-        self.assertTrue((labels[0, :n_masked] == -100).all())
-        self.assertTrue(torch.equal(labels[0, n_masked:], inputs["input_ids"][0, n_masked:]))
-        # The input ids themselves are not masked.
-        self.assertTrue((inputs["input_ids"] >= 0).all())
+    def test_only_scored_tokens_are_labelled(self):
+        answer = [ord(c) for c in "a dog"]
+        for score_end, expected in ((False, answer), (True, answer + [END_ID])):
+            with self.subTest(score_end=score_end):
+                inputs, labels = _build_inputs(
+                    StubProcessor(), "What is it?", "a dog", SIDE, SIDE, score_end
+                )
+                scored = (labels[0] != -100).nonzero().flatten()
+                self.assertEqual(labels[0][scored].tolist(), expected)
+                # One contiguous run that matches the input ids; END is always fed in.
+                first = scored[0].item()
+                self.assertEqual(scored.tolist(), list(range(first, first + len(expected))))
+                self.assertEqual(first, labels.shape[1] - len(answer) - 1)
+                self.assertTrue(torch.equal(labels[0][scored], inputs["input_ids"][0][scored]))
+                self.assertEqual(inputs["input_ids"][0, -1].item(), END_ID)
+                self.assertTrue((inputs["input_ids"] >= 0).all())
 
     def test_prompt_matches_eval_wrapper(self):
         processor = StubProcessor()
-        _build_inputs(processor, "What is it?", "dog", SIDE, SIDE)
+        _build_inputs(processor, "What is it?", "dog", SIDE, SIDE, False)
         self.assertEqual(INSTRUCTION, "Answer the question using a single word or phrase.")
         self.assertEqual(processor.messages, [{"role": "user", "content": [
             {"type": "image"},
@@ -192,7 +198,7 @@ class TestLabelMasking(unittest.TestCase):
 
     def test_boundary_mismatch_raises(self):
         with self.assertRaisesRegex(ValueError, "boundary"):
-            _build_inputs(MergingProcessor(), "q", "dog", SIDE, SIDE)
+            _build_inputs(MergingProcessor(), "q", "dog", SIDE, SIDE, False)
 
 
 class TestLosses(unittest.TestCase):
@@ -223,14 +229,23 @@ class TestLosses(unittest.TestCase):
             minus, _ = self.call((x - h * direction).detach().requires_grad_(True), model, mode=mode)
             self.assertAlmostEqual((plus - minus) / (2 * h), grad.norm().item(), places=6)
 
-    def test_sign_convention(self):
+    def test_sign_convention_and_scored_tokens(self):
         model = StubModel()
         x = _image(torch.float64)
-        up, g_up = self.call(x, model, mode="untargeted")
-        down, g_down = self.call(x, model, mode="targeted")
-        self.assertGreater(up, 0)  # +CE
-        self.assertAlmostEqual(down, -up)  # -CE
-        torch.testing.assert_close(g_down, -g_up)
+        # +CE over the answer only (untargeted); -CE over answer and END (targeted).
+        for mode, sign, score_end in (("untargeted", 1, False), ("targeted", -1, True)):
+            with self.subTest(mode=mode):
+                inputs, labels = _build_inputs(
+                    StubProcessor(), "What is it?", "dog", SIDE, SIDE, score_end
+                )
+                pixel_values, grid = to_qwen_inputs(x, MEAN, STD)
+                inputs.update(pixel_values=pixel_values, image_grid_thw=grid)
+                expected = sign * model(**inputs, labels=labels).loss
+                (expected_grad,) = torch.autograd.grad(expected, x)
+                objective, grad = self.call(x, model, mode=mode)
+                self.assertGreater(sign * objective, 0)
+                self.assertAlmostEqual(objective, expected.item())
+                torch.testing.assert_close(grad, expected_grad)
 
     def test_ascent_raises_objective(self):
         model = StubModel()
@@ -257,7 +272,9 @@ class TestLosses(unittest.TestCase):
         ))
         self.assertTrue(torch.equal(seen["attention_mask"], torch.ones_like(seen["input_ids"])))
         self.assertIs(seen["use_cache"], False)
-        self.assertEqual(int((seen["labels"] != -100).sum()), len("dog") + 1)
+        self.assertEqual(int((seen["labels"] != -100).sum()), len("dog"))
+        self.call(x, model, processor, mode="targeted")
+        self.assertEqual(int((model.seen["labels"] != -100).sum()), len("dog") + 1)
 
     def test_training_mode_and_checkpointing(self):
         for start in (False, True):
@@ -386,14 +403,16 @@ class TestLossesGPU(unittest.TestCase):
         self.assertGreater(after, before)
         self.assertFalse(self.model.training)
 
-    def test_modes_have_opposite_gradients(self):
+    def test_modes_have_opposing_gradients(self):
+        # Same string in both modes. Not exact negatives: only targeted scores END.
         x = self.image()
         up, g_up = self.run_loss(x, "untargeted")
         down, g_down = self.run_loss(x, "targeted")
         cosine = F.cosine_similarity(g_up.flatten(), g_down.flatten(), dim=0).item()
         print(f"\nuntargeted {up:.4f}, targeted {down:.4f}, gradient cosine {cosine:.4f}")
-        self.assertAlmostEqual(down, -up, places=2)
-        self.assertLess(cosine, -0.99)
+        self.assertGreater(up, 0)
+        self.assertLess(down, 0)
+        self.assertLess(cosine, 0)
 
 
 if __name__ == "__main__":

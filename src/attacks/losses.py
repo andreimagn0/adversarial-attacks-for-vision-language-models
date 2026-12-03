@@ -6,13 +6,15 @@ always *ascend* (``x + step * grad.sign()``):
 
 * ``"untargeted"``: ``+CE(answer tokens)``, where ``answer`` is the ground truth
   (see :func:`most_common_answer`). Ascending pushes the model away from it.
-* ``"targeted"``: ``-CE(answer tokens)``, where ``answer`` is the target string
-  (see :data:`TARGET_STRING`). Ascending *minimizes* the CE of the target.
+* ``"targeted"``: ``-CE(answer tokens + <|im_end|>)``, where ``answer`` is the
+  target string (see :data:`TARGET_STRING`). Ascending *minimizes* that CE.
 
-CE is teacher-forced: the model sees ``prompt + answer + <|im_end|>`` and the
-mean cross-entropy is taken over the answer tokens **and the closing
-``<|im_end|>``** (as in ``scripts/smoke_qwen_memory.py``); the prompt is masked
-with ``-100``.
+CE is teacher-forced: the model sees ``prompt + answer + <|im_end|>``, the
+prompt is masked with ``-100`` and the mean cross-entropy is taken over the
+scored tokens. ``<|im_end|>`` is scored **only in targeted mode**, so the target
+is said and then the turn ends. Untargeted mode masks it: otherwise the
+objective could rise just by making the model keep talking after a correct
+answer.
 
 Gradient path: ``x`` -> :func:`src.models.preprocess.to_qwen_inputs` -> model.
 The processor is only called with a blank placeholder image to build token ids;
@@ -82,17 +84,18 @@ def most_common_answer(human_answers: Sequence[str]) -> str:
 
 
 def _build_inputs(
-    processor: Any, question: str, answer: str, height: int, width: int
+    processor: Any, question: str, answer: str, height: int, width: int, score_end: bool
 ) -> Tuple[Dict[str, Any], Tensor]:
     """Processor outputs for ``prompt + answer + <|im_end|>`` and masked labels.
 
     ``height``/``width`` size the blank placeholder image. Returns
     ``(inputs, labels)``: ``inputs`` holds every processor output (including the
     placeholder's ``pixel_values``, which the caller must replace) and ``labels``
-    is int64 ``(1, L)`` with ``-100`` on the prompt tokens.
+    is int64 ``(1, L)`` with ``-100`` on the prompt tokens and, unless
+    ``score_end``, on the closing ``<|im_end|>``.
 
-    Raises ``ValueError`` if the full token sequence does not start with the
-    prompt's token ids, or adds no tokens to them.
+    Raises ``ValueError`` if the tokens of ``prompt + answer`` do not extend the
+    prompt's token ids, or ``<|im_end|>`` does not add exactly one token to them.
     """
     messages = [{"role": "user", "content": [
         {"type": "image"},
@@ -107,16 +110,26 @@ def _build_inputs(
         return processor(text=[text], images=[image], return_tensors="pt")
 
     prompt_ids = encode(prompt)["input_ids"]
+    answered_ids = encode(prompt + answer)["input_ids"]
     inputs = dict(encode(prompt + answer + END_OF_TURN).items())
     full_ids = inputs["input_ids"]
-    n_prompt = prompt_ids.shape[1]
-    if full_ids.shape[1] <= n_prompt or not torch.equal(full_ids[:, :n_prompt], prompt_ids):
+    n_prompt, n_answered = prompt_ids.shape[1], answered_ids.shape[1]
+    if n_answered <= n_prompt or not torch.equal(answered_ids[:, :n_prompt], prompt_ids):
         raise ValueError(
             "tokenizer boundary check failed: the tokens of prompt + answer do not "
             f"start with the {n_prompt} prompt tokens, so labels cannot be masked"
         )
+    if full_ids.shape[1] != n_answered + 1 or not torch.equal(
+        full_ids[:, :n_answered], answered_ids
+    ):
+        raise ValueError(
+            f"tokenizer boundary check failed: {END_OF_TURN} does not add exactly one "
+            "token after prompt + answer"
+        )
     labels = full_ids.clone()
     labels[:, :n_prompt] = IGNORE_INDEX
+    if not score_end:
+        labels[:, n_answered:] = IGNORE_INDEX
     return inputs, labels
 
 
@@ -183,7 +196,9 @@ def loss_fn(
         pixel_values, grid_thw = to_qwen_inputs(
             x, image_processor.image_mean, image_processor.image_std
         )
-        inputs, labels = _build_inputs(processor, question, answer, height, width)
+        inputs, labels = _build_inputs(
+            processor, question, answer, height, width, score_end=mode == "targeted"
+        )
 
         expected_grid = grid_thw.tolist()
         processor_grid = inputs["image_grid_thw"].tolist()
