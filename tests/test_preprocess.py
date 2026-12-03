@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import tempfile
 import unittest
@@ -82,6 +83,37 @@ class TestPreprocess(unittest.TestCase):
         self.assertEqual(out.shape, (3, 56, 56))
         self.assertEqual(out.dtype, torch.uint8)
 
+    def test_canonicalize_shortest_side_then_center_crop(self):
+        u8 = np.random.default_rng(2).integers(0, 256, (480, 640, 3), dtype=np.uint8)
+        im = Image.fromarray(u8)
+        for image, size, box in (
+            (im, (448, 336), (56, 0, 392, 336)),                    # landscape
+            (im.transpose(Image.TRANSPOSE), (336, 448), (0, 56, 336, 392)),  # portrait
+        ):
+            ref = np.asarray(image.resize(size, Image.BICUBIC).crop(box))
+            got = canonicalize(image).permute(1, 2, 0).numpy()
+            self.assertTrue(np.array_equal(got, ref))
+
+    def test_canonicalize_does_not_resample_canonical_size(self):
+        u8 = np.random.default_rng(4).integers(0, 256, (336, 336, 3), dtype=np.uint8)
+        got = canonicalize(Image.fromarray(u8)).permute(1, 2, 0).numpy()
+        self.assertTrue(np.array_equal(got, u8))
+
+    def test_integer_input_is_rejected(self):
+        x = torch.zeros(1, 3, 28, 28, dtype=torch.uint8)
+        for fn in (to_qwen_inputs, to_clip_inputs):
+            with self.assertRaises(TypeError):
+                fn(x, MEAN, STD)
+
+    def test_low_precision_normalizes_in_float32_with_gradient(self):
+        x = _rand(1, 28).to(torch.bfloat16).requires_grad_(True)
+        pv, _ = to_qwen_inputs(x, MEAN, STD)
+        self.assertEqual(pv.dtype, torch.float32)
+        ref, _ = to_qwen_inputs(x.detach().float(), MEAN, STD)
+        self.assertTrue(torch.equal(pv.detach(), ref))
+        pv.sum().backward()
+        self.assertGreater(x.grad.abs().sum().item(), 0)
+
     def test_png_roundtrip_lossless(self):
         u8 = torch.randint(0, 256, (3, 32, 32), dtype=torch.uint8)
         x = u8.float() / 255
@@ -111,6 +143,20 @@ class TestPreprocess(unittest.TestCase):
         b = a.clone()
         b[0, 0, 0] = 3 / 255
         self.assertAlmostEqual(check_linf(b, a, 4 / 255), 3.0, places=4)
+
+
+@unittest.skipUnless(importlib.util.find_spec("src.models.base"), "#8 wrappers not merged yet")
+class TestWrapperAgreement(unittest.TestCase):
+    """Runs once #8 is on the branch: both sides must build the same canonical image."""
+
+    def test_canonical_image_matches_wrapper(self):
+        from src.models.base import prepare_image
+
+        rng = np.random.default_rng(5)
+        for h, w in ((480, 640), (640, 480), (427, 640), (375, 500), (500, 500), (200, 301)):
+            with self.subTest(size=(w, h)):
+                im = Image.fromarray(rng.integers(0, 256, (h, w, 3), dtype=np.uint8))
+                self.assertTrue(torch.equal(canonicalize(im).float().div(255), prepare_image(im)))
 
 
 class TestHFEquivalence(unittest.TestCase):

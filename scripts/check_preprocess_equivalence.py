@@ -1,62 +1,90 @@
-"""NOT RUN YET -- blocked on #3 (dev split loader) and #8 (model loading).
+"""Issue #12 equivalence check: stock processor path vs differentiable wrapper path.
 
-Compares Qwen2.5-VL-3B generated answers on the dev split for two input paths:
-  (a) the HF processor (PIL -> processor -> pixel_values), and
-  (b) the differentiable wrapper (canonicalize -> to_qwen_inputs).
-Expect identical (or near-identical) answers. Run on the GPU JupyterHub:
+For each example the canonical 336x336 image goes into the model twice, with the
+same prompt tokens:
+  (a) the stock HF image processor (PIL image, its own resize/rescale/normalize);
+  (b) the torch path used by attacks (``to_qwen_inputs`` / ``to_clip_inputs``).
+It reports the largest ``pixel_values`` difference and whether the greedy answers
+are identical.
 
-    python scripts/check_preprocess_equivalence.py --dev-split <path> [--n 50]
+Needs the #8 wrappers (``src.models.load_model``) and a GPU. Until the #3 dev
+split lands, examples are the first N rows of VQA v2 val, streamed from the
+Hugging Face Hub (same stand-in as ``scripts/check_models.py``). Run one model
+per process, from the repo root:
 
-TODO when #3/#8 land: replace `load_dev_split` and model loading below with the
-project's loaders (src/models/qwen.py, the dataset loader).
+    uv run python -m scripts.check_preprocess_equivalence --model qwen2.5-vl-3b
+    uv run python -m scripts.check_preprocess_equivalence --model llava-1.5-7b-4bit
 """
 
 import argparse
 
 import torch
+from PIL import Image
 
-from src.models.preprocess import canonicalize, to_qwen_inputs
+from src.models.preprocess import canonicalize, to_clip_inputs, to_qwen_inputs
 
-MODEL_ID = "Qwen/Qwen2.5-VL-3B-Instruct"
-SIDE = 336
-
-
-def load_dev_split(path, n):
-    raise NotImplementedError("wire to the dataset loader from issue #3")
+MODELS = ("qwen2.5-vl-3b", "llava-1.5-7b-4bit")
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dev-split", required=True)
+    ap.add_argument("--model", required=True, choices=MODELS)
     ap.add_argument("--n", type=int, default=50)
+    ap.add_argument("--dataset", default="lmms-lab/VQAv2")
+    ap.add_argument("--split", default="validation")
     args = ap.parse_args()
 
-    from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration
+    from datasets import load_dataset
 
-    proc = AutoProcessor.from_pretrained(MODEL_ID, min_pixels=SIDE * SIDE, max_pixels=SIDE * SIDE)
-    model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
-        MODEL_ID, dtype=torch.bfloat16, low_cpu_mem_usage=True, device_map="cuda:0"
-    ).eval()
-    ip = proc.image_processor
+    try:
+        from src.models import MAX_NEW_TOKENS, load_model
+    except ImportError as e:
+        raise SystemExit("needs the #8 model wrappers (src.models.load_model)") from e
+
+    assert torch.cuda.is_available(), "No CUDA device visible"
+    vlm = load_model(args.model)
+    ip = vlm.processor.image_processor
+    tokenizer = vlm.processor.tokenizer
+    pad_id = tokenizer.pad_token_id if tokenizer.pad_token_id is not None else tokenizer.eos_token_id
+
+    def answer(inputs):
+        with torch.inference_mode():
+            out = vlm.model.generate(
+                **inputs, do_sample=False, max_new_tokens=MAX_NEW_TOKENS,
+                temperature=None, top_p=None, top_k=None, pad_token_id=pad_id,
+            )
+        new = out[:, inputs["input_ids"].shape[1]:]
+        return vlm.processor.batch_decode(new, skip_special_tokens=True)[0].strip()
+
     agree = total = 0
-    for pil, question in load_dev_split(args.dev_split, args.n):
-        msgs = [{"role": "user", "content": [{"type": "image"}, {"type": "text", "text": question}]}]
-        prompt = proc.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False)
-        img = canonicalize(pil, SIDE)
-        enc = proc(text=[prompt], images=[img.permute(1, 2, 0).numpy()], return_tensors="pt").to("cuda:0")
-        x = img.float().div(255)[None].to("cuda:0")
-        pv, thw = to_qwen_inputs(x, ip.image_mean, ip.image_std)
-        with torch.no_grad():
-            a = model.generate(**enc, max_new_tokens=16, do_sample=False)
-            enc2 = dict(enc, pixel_values=pv.to(torch.bfloat16), image_grid_thw=thw)
-            b = model.generate(**enc2, max_new_tokens=16, do_sample=False)
-        n = enc["input_ids"].shape[1]
-        ta, tb = (proc.batch_decode(t[:, n:], skip_special_tokens=True)[0] for t in (a, b))
-        agree += ta == tb
+    worst = 0.0
+    rows = load_dataset(args.dataset, split=args.split, streaming=True)
+    for row in rows.take(args.n):
+        u8 = canonicalize(row["image"])
+        x = u8.float().div(255)
+        stock = ip(images=[Image.fromarray(u8.permute(1, 2, 0).numpy())], return_tensors="pt")
+        if args.model.startswith("qwen"):
+            wrapped, grid = to_qwen_inputs(x[None], ip.image_mean, ip.image_std)
+            assert grid.tolist() == stock["image_grid_thw"].tolist(), "grid mismatch"
+        else:
+            wrapped = to_clip_inputs(x[None], ip.image_mean, ip.image_std)
+        worst = max(worst, (wrapped - stock["pixel_values"].float()).abs().max().item())
+
+        base = dict(vlm.build_inputs(x, row["question"]).to(vlm.device, dtype=vlm.model.dtype))
+        like = base["pixel_values"]
+        a, b = (
+            answer(dict(base, pixel_values=pv.to(device=like.device, dtype=like.dtype)))
+            for pv in (stock["pixel_values"], wrapped)
+        )
+        agree += a == b
         total += 1
-        if ta != tb:
-            print(f"MISMATCH: {ta!r} vs {tb!r}")
-    print(f"identical answers: {agree}/{total}")
+        if a != b:
+            print(f"MISMATCH qid={row['question_id']}: processor {a!r} vs wrapper {b!r}")
+
+    print(f"===== #12 equivalence: {args.model} =====")
+    print(f"Examples: {total} from {args.dataset}:{args.split} (first rows, streamed)")
+    print(f"Max |pixel_values| difference: {worst:.2e}")
+    print(f"Identical answers: {agree}/{total}")
 
 
 if __name__ == "__main__":

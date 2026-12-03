@@ -24,12 +24,22 @@ Stats = Union[torch.Tensor, Sequence[float]]
 def canonicalize(pil_image: Image.Image, side: int = 336) -> torch.Tensor:
     """Offline, non-differentiable: PIL image -> uint8 tensor ``(3, side, side)``.
 
-    Converts to RGB and **squashes** (ignores aspect ratio) to ``side x side``
-    with PIL BICUBIC, as ``scripts/smoke_qwen_memory.py`` does. This is the only
-    place resizing happens. Open question for the owner: squash vs
-    aspect-preserving crop; squash is the default until decided.
+    Converts to RGB, resizes the **shortest side** to ``side`` with PIL BICUBIC
+    (aspect ratio kept, long side rounded), then **center crops** to
+    ``side x side``. An image that is already ``side x side`` is not resampled.
+    This is the only place resizing happens, and it matches the interim
+    ``canonical_image`` of the #8 model wrappers pixel for pixel, so clean and
+    attacked examples start from the same image.
     """
-    img = pil_image.convert("RGB").resize((side, side), Image.BICUBIC)
+    img = pil_image.convert("RGB")
+    width, height = img.size
+    if (width, height) != (side, side):
+        scale = side / min(width, height)
+        new_w = side if width <= height else max(side, round(width * scale))
+        new_h = side if height <= width else max(side, round(height * scale))
+        img = img.resize((new_w, new_h), Image.BICUBIC)
+        left, top = (new_w - side) // 2, (new_h - side) // 2
+        img = img.crop((left, top, left + side, top + side))
     arr = np.asarray(img, dtype=np.uint8).copy()
     return torch.from_numpy(arr).permute(2, 0, 1).contiguous()
 
@@ -43,11 +53,18 @@ def _stat(v: Stats, x: torch.Tensor) -> torch.Tensor:
 def _normalize(x: torch.Tensor, mean: Stats, std: Stats) -> torch.Tensor:
     if x.ndim != 4 or x.shape[1] != 3:
         raise ValueError(f"expected x of shape (B,3,H,W), got {tuple(x.shape)}")
+    if not x.is_floating_point():
+        # Integer input would truncate mean/std to zero and pass silently.
+        raise TypeError(f"expected floating x in [0,1], got {x.dtype}; divide uint8 by 255")
+    if x.dtype in (torch.float16, torch.bfloat16):
+        x = x.float()  # normalize in float32; the caller casts to the model dtype
     return (x - _stat(mean, x)) / _stat(std, x)
 
 
 def to_clip_inputs(x: torch.Tensor, mean: Stats, std: Stats) -> torch.Tensor:
-    """x ``(B,3,H,W)`` in [0,1] -> normalized ``pixel_values (B,3,H,W)`` (same dtype).
+    """x ``(B,3,H,W)`` in [0,1] -> normalized ``pixel_values (B,3,H,W)``.
+
+    Output is float32 for float16/bfloat16/float32 input, float64 for float64.
 
     Normalization only; no resize (a 336x336 input needs none for CLIP-L/336).
     mean/std come from the processor config (caller reads them).
@@ -63,9 +80,11 @@ def to_qwen_inputs(
     x: ``(B,3,H,W)`` float in [0,1]; H and W must be multiples of 28 (no resize).
     Normalizes, repeats to temporal dim 2 (single image), cuts 14px patches,
     groups into 2x2 merge blocks, same permute as HF ``Qwen2VLImageProcessor``.
-    Returns ``pixel_values (B*gh*gw, 3*2*14*14)`` (x's dtype; cast to the model
-    dtype at the call site) and ``image_grid_thw (B,3)`` int64 = ``[1, H/14, W/14]``
-    per image.
+    Returns ``pixel_values (B*gh*gw, 3*2*14*14)`` (float32, or float64 for
+    float64 input; cast to the model dtype at the call site) and
+    ``image_grid_thw (B,3)`` int64 = ``[1, H/14, W/14]`` per image. No resize
+    happens here: canonical 336x336 images already have Qwen's pinned
+    ``min_pixels = max_pixels = 336*336`` resolution.
     """
     b, c, h, w = x.shape
     if h % (PATCH * MERGE) or w % (PATCH * MERGE):
