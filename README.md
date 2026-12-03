@@ -135,7 +135,12 @@ execution are separate checks from the defense-module tests.
 
 ```python
 import torch
-from src.defenses import JPEGDefense, GaussianBlurDefense, BitDepthDefense
+from src.defenses import (
+    BitDepthDefense,
+    GaussianBlurDefense,
+    JPEGDefense,
+    RandomResizePadDefense,
+)
 
 # Arbitrary example dimensions; the defenses do not impose a model resolution.
 x = torch.rand(2, 3, 17, 29)
@@ -143,6 +148,7 @@ defenses = {
     "jpeg": JPEGDefense(quality=75),
     "blur": GaussianBlurDefense(sigma=1.0),
     "bit_depth": BitDepthDefense(bits=4),
+    "random_resize_pad": RandomResizePadDefense(scale_range=(0.9, 1.1), seed=42),
 }
 for name, defense in defenses.items():
     defended = defense.defend(x)  # defense(x) is also supported.
@@ -167,6 +173,7 @@ and [#12](https://github.com/andreimagn0/adversarial-attacks-for-vision-language
 | `JPEGDefense` | Quality 50/75/90; default 75; API accepts integer 1–100 | Pillow RGB JPEG on CPU, then restore device; detached output; later BPDA required |
 | `GaussianBlurDefense` | Sigma 0.5/1.0/1.5; default 1.0; kernels 5/7/11 | PyTorch on the input device; real gradients retained |
 | `BitDepthDefense` | 3/4/5 bits; default 4 | PyTorch on the input device; detached output; later BPDA required |
+| `RandomResizePadDefense` | `scale_range=(0.9, 1.1)`, `target_size` (e.g. `336` or input `(H, W)`), `seed` | PyTorch bilinear rescale + random pad/crop; real gradients retained; EOT for adaptive attacks |
 
 JPEG rounds to 8-bit pixels using ties to even, with explicit 4:2:0 subsampling,
 `optimize=False`, and `progressive=False`. It is lossy even at quality 100;
@@ -185,6 +192,34 @@ accept only the listed experiment presets.
 
 These border, kernel-truncation, and rounding policies are explicit
 implementation choices, not a claim of exact reproduction of a paper's settings.
+
+**Stochasticity in `RandomResizePadDefense`:** `RandomResizePadDefense` uses a
+dedicated CPU `torch.Generator` when `seed` is set so it is reproducible without
+mutating global RNG state. In evaluation, either pass a fixed `seed` (logged in
+the JSONL `seed` column) for single-pass reproducibility, or average metrics
+across a small set of distinct `seed` values (aggregated per seed by
+`scripts/aggregate.py`).
+
+### Prepare the VQA v2 evaluation subset
+
+The fixed subset manifest (`50` dev + `200` eval examples, sampled with
+`seed=42`) is committed at `data/subset_vqav2.json` with `image_id`,
+`question_id`, `question`, and all 10 human answers. Images are not committed;
+download only the subset images individually (without downloading the full
+COCO `val2014` archive) via:
+
+```bash
+python3 scripts/prepare_vqav2_subset.py --download-images
+```
+
+Load `(image, question, answers)` in Python with `src.eval.load_vqav2_subset`:
+
+```python
+from src.eval import load_vqav2_subset
+
+eval_ds = load_vqav2_subset(split="eval")
+image, question, answers = eval_ds[0]
+```
 
 ## Validate on course JupyterHub
 
