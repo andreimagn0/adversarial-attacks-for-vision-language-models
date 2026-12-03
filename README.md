@@ -236,32 +236,75 @@ The live issue plan defines the following end-to-end flow:
    [transfer grid](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/30),
    [figures](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/31)).
 
-Planned entry points are `scripts/run_experiment.py`, `scripts/aggregate.py`,
-and `scripts/make_figures.py`. They do not exist yet. Exact data-download,
-configuration, table, and figure reproduction commands will be added as those
-components land; completion is tracked in
+`scripts/aggregate.py` is implemented; `scripts/run_experiment.py` and
+`scripts/make_figures.py` are still planned. Exact data-download, configuration,
+table, and figure reproduction commands will be added as those components land;
+completion is tracked in
 [#43](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/43).
 
 ### Metrics and results
 
-The planned metrics are VQA v2 soft-answer accuracy with standard answer
-normalization, accuracy under attack, untargeted ASR over clean-correct examples
-(report its correctness rule and denominator), targeted ASR from normalized
-target matches, and synchronized/warmed-up latency. See
+The evaluation metrics (implemented in `src/eval/` and aggregated by
+`scripts/aggregate.py`; see
 [#9](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/9),
 [#10](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/10),
-and [#11](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/11).
+and [#11](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/11))
+are:
 
-The current logging proposal is one JSONL row per example with fields:
+- **Accuracy (clean or under attack)**: mean VQA v2 soft accuracy (`vqa_acc`)
+  over **all** examples in the condition.
+- **Untargeted ASR**: fraction of **clean-correct** examples (examples meeting
+  the correctness rule on the undefended clean baseline `attack="none",
+  defense="none"`) that become incorrect under attack. Both the correctness
+  rule (default `vqa_acc >= 1.0`, configurable via `--correct-threshold`) and
+  the denominator (`untargeted_asr_denom`) are reported in the summary CSV.
+- **Targeted ASR**: fraction of examples whose normalized output matches the
+  attack target string (`target_hit == true`). `target_hit` is `null` for
+  untargeted or clean runs, yielding an empty `targeted_asr` in the summary CSV.
+- **Latency**: per-example `latency_ms` (summarized as median and mean).
 
-```text
-example_id, model, vision_encoder, attack, eps, steps, defense,
-defense_params, adaptive, prediction, vqa_acc, target_hit, latency_ms, seed
+#### Comparison with Paredes La Torre et al. (paper note)
+
+Paredes La Torre et al. measure ASR on multimodal agents in a simulated
+e-commerce environment, not single-turn VQA, so our VQA numbers are **not
+directly comparable** to their reported ASRs (`52.6%` / `53.8%` / `66.9%`):
+
+| Aspect | Paredes La Torre et al. | This study (VQA v2) |
+| --- | --- | --- |
+| Task & environment | Multimodal agents in a simulated e-commerce environment | Single-turn VQA v2 (`example_id` subset) |
+| Reported ASR figures | `52.6%` / `53.8%` / `66.9%` (agent-environment attacks) | Reported per condition with accuracy under attack |
+| Untargeted ASR | Task/agent failure in interactive e-commerce episodes | Fraction of clean-correct VQA examples (`vqa_acc >= 1.0` by default) that become incorrect (`vqa_acc < threshold`) under attack, with denominator reported |
+| Targeted ASR | Agent steered to attacker-chosen e-commerce action/outcome | Fraction of examples whose normalized VQA prediction matches the target string (`target_hit == true`) |
+
+#### JSONL logging schema
+
+Every experiment writes one JSONL row per example (`src.eval.ResultRow`) with
+all 14 required fields:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `example_id` | `str` (or `int`, coerced to `str`) | Unique example identifier (e.g., VQA `question_id`) |
+| `model` | `str` | Target model ID (e.g., `Qwen/Qwen2.5-VL-3B-Instruct`) |
+| `vision_encoder` | `str` | Vision encoder / surrogate ID (e.g., `qwen2.5-vl`, `openai/clip-vit-large-patch14-336`) |
+| `attack` | `str` | Attack name (`none` for clean runs, `fgsm`, `bim`, `pgd`, etc.) |
+| `eps` | `float` | `[0, 1]` pixel-space $L_\infty$ budget (`0.0` for clean) |
+| `steps` | `int` | Optimization steps (`0` for clean, `1` for FGSM, etc.) |
+| `defense` | `str` | Defense name (`none`, `jpeg`, `gaussian_blur`, `bit_depth`, etc.) |
+| `defense_params` | `dict` | Defense hyperparameters (e.g., `{"quality": 75}` or `{}`) |
+| `adaptive` | `bool` | Whether the attack adapts to the defense (BPDA/EOT/differentiable) |
+| `prediction` | `str` | Raw model answer string |
+| `vqa_acc` | `float` | VQA v2 soft accuracy in `[0.0, 1.0]` |
+| `target_hit` | `bool \| null` | Whether normalized `prediction` matches target (`null` if untargeted/clean) |
+| `latency_ms` | `float` | Per-example latency in milliseconds (`>= 0.0`) |
+| `seed` | `int` | Random seed for the run |
+
+Aggregate any set of JSONL files or directories into a single summary CSV:
+
+```bash
+python3 scripts/aggregate.py results/ -o results/summary.csv
 ```
 
-Final schema/aggregation remain part of the implementation work. VQA results must
-not be presented as directly comparable to the reference paper's e-commerce-agent
-ASRs. No model accuracy, ASR, or experiment-runtime results are claimed here.
+No model accuracy, ASR, or experiment-runtime results are claimed here.
 
 ## Contributing and project references
 
