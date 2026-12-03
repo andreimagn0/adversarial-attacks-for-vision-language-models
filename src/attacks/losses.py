@@ -33,8 +33,8 @@ from torch import Tensor
 
 from src.models.preprocess import MERGE, PATCH, to_qwen_inputs
 
-# Provisional (the owner chooses). A clean prediction that already equals the
-# target must be excluded from targeted ASR; that belongs to #10.
+# Chosen by the owner. A clean prediction that already equals the target must be
+# excluded from targeted ASR; that belongs to #10.
 TARGET_STRING = "banana"
 
 # Same user text as the eval wrapper (#8).
