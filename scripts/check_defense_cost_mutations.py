@@ -54,7 +54,7 @@ MUTATIONS = [
 EQUIVALENT = {
     "expected grid completeness": "Redundant guard: later pairing/empty-baseline checks still reject every incomplete grid with ValueError.",
 }
-EQUIVALENT_SOURCE_SHA256 = "af54c55759acb62751204f75df0f971d6a6e87d89a916bc0a054ef352d4417b4"
+EQUIVALENT_SOURCE_SHA256 = "850721b948983725b9ab3297e253467c6b87ad03ef69f5787013d747bdfee50c"
 
 
 def main():

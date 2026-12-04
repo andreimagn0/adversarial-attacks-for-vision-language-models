@@ -60,6 +60,8 @@ def analyze_costs(rows, expected_settings, *, max_drop_pp=3.0, keep=2):
             raise ValueError("only clean, non-adaptive results are accepted")
         if row["target_hit"] is not None:
             raise ValueError("clean rows must not contain target hits")
+        # A defense's cost is relative to its own model and random run. Pooling
+        # these groups could hide a loss on one model behind another's gain.
         group = (row["model"], row["vision_encoder"], row["seed"])
         _metadata(*group)
         if not isinstance(row["prediction"], str):
@@ -83,11 +85,15 @@ def analyze_costs(rows, expected_settings, *, max_drop_pp=3.0, keep=2):
             raise ValueError(f"missing baseline or expected setting for {model}/{encoder}/{seed}")
         baseline = conditions[baseline_key]
         ids = sorted(baseline)
+        # Clean accuracy includes every example and preserves partial VQA credit.
+        # Filtering to baseline-correct examples would answer an ASR question.
         base_acc = mean(baseline[i][0] for i in ids)
         base_latency = median(baseline[i][1] for i in ids)
         candidates = defaultdict(list)
         for key in sorted(expected):
             samples = conditions[key]
+            # Exact pairing prevents a missing or easier subset from making a
+            # defense appear more accurate or faster than its baseline.
             if set(samples) != set(baseline):
                 raise ValueError(f"example IDs do not match baseline for {model}/{key}")
             accuracy = mean(samples[i][0] for i in ids)
@@ -95,6 +101,8 @@ def analyze_costs(rows, expected_settings, *, max_drop_pp=3.0, keep=2):
             # Round only the comparison boundary: binary floating-point must not
             # turn an exact 3 percentage-point drop into an ineligible setting.
             eligible = round(drop, 10) <= max_drop_pp
+            # Subtract times for the same example before taking the median:
+            # different questions can have very different inference costs.
             item = dict(model=model, vision_encoder=encoder, seed=seed,
                         defense=key[0], defense_params=json.loads(key[1]),
                         n=len(ids), baseline_accuracy=base_acc, accuracy=accuracy,
@@ -103,6 +111,8 @@ def analyze_costs(rows, expected_settings, *, max_drop_pp=3.0, keep=2):
                         added_latency_ms=median(samples[i][1] - baseline[i][1] for i in ids),
                         eligible=eligible, selected=False)
             report.append(item)
+            # Leave the selection empty when no setting meets the accuracy
+            # budget; silently picking the least bad one would break that budget.
             if eligible:
                 candidates[key[0]].append(item)
         for name in sorted({k[0] for k in expected}):
@@ -147,16 +157,21 @@ def measure_clean_condition(samples, predict, score, *, model, vision_encoder,
             raise ValueError("prediction must be a string")
         return prediction
 
+    # Exclude first-use initialization from steady-state inference costs.
     for _ in range(warmup):
         run(first)
     synchronize()
     from itertools import chain
     for sample in chain((first,), iterator):
+        # CUDA launches asynchronously. Waiting on both sides charges the
+        # defense and inference their actual work, without previous GPU work.
         synchronize()
         start = clock()
         prediction = run(sample)
         synchronize()
         elapsed = _number((clock() - start) * 1000, "latency_ms", 0)
+        # Score after stopping the timer: answer matching is evaluation overhead,
+        # not latency that a user pays for the model and preprocessing defense.
         yield dict(example_id=_example_id(sample[0]), model=model, vision_encoder=vision_encoder,
                    attack="none", eps=0.0, steps=0, defense=defense_name,
                    defense_params=dict(defense_params), adaptive=False,

@@ -36,6 +36,8 @@ def main(argv=None):
         writer = csv.DictWriter(handle, fieldnames=list(report[0]))
         writer.writeheader()
         writer.writerows({**row, "defense_params": json.dumps(row["defense_params"], sort_keys=True)} for row in report)
+    # These measured parameter choices are an auditable report artifact. A full
+    # runner config must also specify its attack, subset, and other run settings.
     (args.output_dir / "selected_defense_settings.json").write_text(json.dumps({
         "max_drop_pp": args.max_drop_pp, "keep": args.keep, "groups": selected,
     }, indent=2) + "\n")
