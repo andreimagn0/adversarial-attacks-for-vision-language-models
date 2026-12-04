@@ -259,10 +259,10 @@ def run(config, backend: Backend, directory, *, clock=time.perf_counter, warmup=
                 row = {"example_id": example["example_id"], "model": config["model"], "vision_encoder": config["vision_encoder"], "attack": config["attack"]["name"], "eps": config["attack"]["eps"], "steps": config["attack"]["steps"], "defense": defense["name"], "defense_params": defense["params"], "adaptive": config["adaptive"], "prediction": prediction, "vqa_acc": score, "target_hit": hit, "latency_ms": latency_ms, "seed": config["seed"]}
                 _validate_result(row)
                 with results.open("a") as handle:
-                    handle.write(canonical(row) + "\n")
-                    handle.flush()
                     # Persist each completed example before marking it done:
                     # a dead notebook session should lose at most its current row.
+                    handle.write(canonical(row) + "\n")
+                    handle.flush()
                     os.fsync(handle.fileno())
                 done.add(key)
                 count += 1
