@@ -61,9 +61,11 @@ different surrogate encoder is a transfer/black-box setting with respect to the
 target. Qwen does not share LLaVA's CLIP vision tower. See
 [#13](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/13).
 
-Captioning, CTP backdoor experiments, and additional model variants are stretch
-work. A reduction from four defenses to two is a fallback if time requires it;
-no reduced set has been selected here.
+Captioning, CTP backdoor experiments, and additional model variants (such as
+`Qwen/Qwen2.5-VL-7B-Instruct` via `qwen2.5-vl-7b` / `scripts/eval_qwen7b.py`,
+requiring >=16 GB VRAM in bf16 or `--four-bit`) are stretch work. A reduction
+from four defenses to two is a fallback if time requires it; no reduced set has
+been selected here.
 
 ## Repository layout
 
