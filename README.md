@@ -19,8 +19,9 @@ preprocessing as an unknown step.
 
 The repository is under active development. This checkout contains the shared
 image-defense interface, JPEG compression, Gaussian blur, bit-depth reduction,
-and their automated tests. Model loading, data preparation, attacks, metrics,
-and the experiment runner are tracked in the issues and are not implemented yet.
+the Qwen/LLaVA inference wrappers, and their automated tests. Data preparation,
+attacks, metrics, and the experiment runner are tracked in the issues and are not
+implemented yet.
 
 The instructions below let you run the existing modules. The experiment workflow
 and outputs described later are the planned end-to-end system; there are no
@@ -68,7 +69,7 @@ no reduced set has been selected here.
 
 ```text
 src/
-  models/       Model loading, answer generation, differentiable image inputs (planned)
+  models/       Model loading and answer generation; differentiable image inputs (planned, #12)
   attacks/      Gradient attacks and CLIP transfer methods (planned)
   defenses/     Shared interface; JPEG, Gaussian blur, bit-depth reduction
   eval/         Dataset loading, VQA scoring, ASR, latency measurement (planned)
@@ -158,9 +159,9 @@ invalid shapes/values raise `ValueError`.
 
 Apply a defense in pixel space **before** the model-specific normalization and
 patching path, preserving the image-resolution policy used for the experiment.
-The model wrappers and shared canonical-image preparation are still planned in
-[#8](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/8)
-and [#12](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/12).
+Defense output can go straight into the model wrappers below; the shared
+canonical-image preparation is planned in
+[#12](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/12).
 
 | Defense | Settings | Execution and gradient behavior |
 | --- | --- | --- |
@@ -185,6 +186,43 @@ accept only the listed experiment presets.
 
 These border, kernel-truncation, and rounding policies are explicit
 implementation choices, not a claim of exact reproduction of a paper's settings.
+
+## Use the model wrappers
+
+Both models share one interface, selected by the same names used in results and
+configs. Load one model per process; they do not fit together on a 10 GB slice.
+
+```python
+from src.models import load_model
+from src.defenses import JPEGDefense
+
+vlm = load_model("qwen2.5-vl-3b")        # or "llava-1.5-7b-4bit"
+vlm.answer(pil_image, "What color is the bus?")
+vlm.answer(JPEGDefense(75)(x), "What color is the bus?")  # x: (1,3,336,336) in [0,1]
+```
+
+| Name | Model | Precision | Use |
+| --- | --- | --- | --- |
+| `qwen2.5-vl-3b` | `Qwen/Qwen2.5-VL-3B-Instruct` | bf16, sdpa, 336×336 pinned (24×24 grid) | White-box target |
+| `llava-1.5-7b-4bit` | `llava-hf/llava-1.5-7b-hf` | NF4 LM, bf16 compute; vision tower, projector, `lm_head` unquantized | Transfer/defense evaluation; inference only |
+
+- Input: PIL image (any size; shortest-side resize to 336 + center crop until
+  #12 lands) or a float tensor `(3,336,336)` / `(1,3,336,336)` in `[0,1]`, used
+  without an 8-bit round trip.
+- Prompt: `{question}\nAnswer the question using a single word or phrase.`, in
+  Qwen's chat template or LLaVA's `USER: <image>\n... ASSISTANT:` format.
+- Greedy decoding, `max_new_tokens=10`, seed 0, under `torch.inference_mode()`.
+  Only new tokens are decoded and whitespace is stripped.
+- Models load frozen and in `eval()`. `answer` raises if the model is in
+  `train()` mode, so attack code that enables gradient checkpointing must switch
+  back with `model.eval()` first.
+
+Sanity-check a model on GPU (prints answers, generate peak memory, and median
+seconds per example):
+
+```bash
+uv run python -m scripts.check_models --model llava-1.5-7b-4bit --n 10
+```
 
 ## Validate on course JupyterHub
 
