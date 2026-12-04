@@ -19,8 +19,9 @@ preprocessing as an unknown step.
 
 The repository is under active development. This checkout contains the shared
 image-defense interface, JPEG compression, Gaussian blur, bit-depth reduction,
-and their automated tests. Model loading, data preparation, attacks, metrics,
-and the experiment runner are tracked in the issues and are not implemented yet.
+the Qwen/LLaVA inference wrappers, and their automated tests. Data preparation,
+attacks, metrics, and the experiment runner are tracked in the issues and are not
+implemented yet.
 
 The instructions below let you run the existing modules. The experiment workflow
 and outputs described later are the planned end-to-end system; there are no
@@ -68,7 +69,7 @@ no reduced set has been selected here.
 
 ```text
 src/
-  models/       Model loading, answer generation, differentiable image inputs (planned)
+  models/       Model loading and answer generation; differentiable image inputs (planned, #12)
   attacks/      Gradient attacks and CLIP transfer methods (planned)
   defenses/     Shared interface; JPEG, Gaussian blur, bit-depth reduction
   eval/         Dataset loading, VQA scoring, ASR, latency measurement (planned)
@@ -164,9 +165,9 @@ invalid shapes/values raise `ValueError`.
 
 Apply a defense in pixel space **before** the model-specific normalization and
 patching path, preserving the image-resolution policy used for the experiment.
-The model wrappers and shared canonical-image preparation are still planned in
-[#8](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/8)
-and [#12](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/12).
+Defense output can go straight into the model wrappers below; the shared
+canonical-image preparation is planned in
+[#12](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/12).
 
 | Defense | Settings | Execution and gradient behavior |
 | --- | --- | --- |
