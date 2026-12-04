@@ -195,10 +195,18 @@ implementation choices, not a claim of exact reproduction of a paper's settings.
 
 **Stochasticity in `RandomResizePadDefense`:** `RandomResizePadDefense` uses a
 dedicated CPU `torch.Generator` when `seed` is set so it is reproducible without
-mutating global RNG state. In evaluation, either pass a fixed `seed` (logged in
-the JSONL `seed` column) for single-pass reproducibility, or average metrics
-across a small set of distinct `seed` values (aggregated per seed by
-`scripts/aggregate.py`).
+mutating global RNG state. In evaluation, construct the defense with the run's
+`seed` (the JSONL `seed` column) rather than logging it in `defense_params`, so
+runs that differ only in seed group into one condition. Either use one fixed
+`seed` for single-pass reproducibility, or run a small set of distinct seeds and
+pass `--seed-avg-output` to `scripts/aggregate.py` to get the mean and std
+across seeds.
+
+The generator is stateful: each call advances it, so the transform applied to a
+given example depends on the seed **and** on the example order and batch size
+that came before it. Re-running a single example with the logged `seed`
+reproduces its transform only if it is fed in the same position of the same
+batch sequence.
 
 ### Prepare the VQA v2 evaluation subset
 
@@ -288,11 +296,16 @@ are:
 
 - **Accuracy (clean or under attack)**: mean VQA v2 soft accuracy (`vqa_acc`)
   over **all** examples in the condition.
-- **Untargeted ASR**: fraction of **clean-correct** examples (examples meeting
-  the correctness rule on the undefended clean baseline `attack="none",
-  defense="none"`) that become incorrect under attack. Both the correctness
-  rule (default `vqa_acc >= 1.0`, configurable via `--correct-threshold`) and
-  the denominator (`untargeted_asr_denom`) are reported in the summary CSV.
+- **Untargeted ASR**: fraction of **clean-correct** examples that become
+  incorrect under attack. "Clean-correct" is judged on the clean run
+  (`attack="none"`) with the **same defense and `defense_params`** as the
+  attack condition, so accuracy the defense loses on clean images is not
+  counted as attack success. If that clean run is missing, the aggregator falls
+  back to the undefended clean run (`defense="none"`) and warns. The
+  `baseline` column records which one was used (`matched_defense` or
+  `undefended_fallback`). The correctness rule (default `vqa_acc >= 1.0`,
+  configurable via `--correct-threshold`) and the denominator
+  (`untargeted_asr_denom`) are also reported in the summary CSV.
 - **Targeted ASR**: fraction of examples whose normalized output matches the
   attack target string (`target_hit == true`). `target_hit` is `null` for
   untargeted or clean runs, yielding an empty `targeted_asr` in the summary CSV.
@@ -337,6 +350,15 @@ Aggregate any set of JSONL files or directories into a single summary CSV:
 
 ```bash
 python3 scripts/aggregate.py results/ -o results/summary.csv
+```
+
+The summary CSV has one row per condition **per seed**. To also get one row
+per condition with metrics averaged across seeds (`<metric>_mean`,
+`<metric>_std`, plus `n_seeds` and `seeds`), add `--seed-avg-output`:
+
+```bash
+python3 scripts/aggregate.py results/ -o results/summary.csv \
+    --seed-avg-output results/summary_seed_avg.csv
 ```
 
 No model accuracy, ASR, or experiment-runtime results are claimed here.

@@ -9,8 +9,9 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import warnings
 
-from scripts.aggregate import aggregate_rows
+from scripts.aggregate import aggregate_rows, average_over_seeds
 from src.eval import (
     RESULT_FIELDS,
     ResultRow,
@@ -280,6 +281,152 @@ class AggregateTests(unittest.TestCase):
             fgsm_row = next(r for r in parsed if r["attack"] == "fgsm")
             self.assertAlmostEqual(float(fgsm_row["untargeted_asr"]), 1.0, places=5)
             self.assertEqual(fgsm_row["untargeted_asr_denom"], "1")
+
+
+def _rows(accs, **overrides) -> list[ResultRow]:
+    """One row per example: ``accs`` maps example_id -> vqa_acc."""
+    return [_make_row(example_id=eid, vqa_acc=acc, **overrides) for eid, acc in accs.items()]
+
+
+_JPEG = {"defense": "jpeg", "defense_params": {"quality": 50}}
+_PGD = {"attack": "pgd", "eps": 8 / 255, "steps": 20}
+
+
+class CleanBaselineTests(unittest.TestCase):
+    def test_defended_attack_uses_clean_run_with_same_defense(self):
+        rows = (
+            _rows({"1": 1.0, "2": 1.0})  # clean, no defense: both correct
+            + _rows({"1": 1.0, "2": 0.0}, **_JPEG)  # clean + JPEG: JPEG alone breaks 2
+            + _rows({"1": 1.0, "2": 0.0}, **_JPEG, **_PGD)  # PGD + JPEG: no extra flips
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")  # matched baseline must not warn
+            summaries = aggregate_rows(rows)
+        pgd_jpeg = next(s for s in summaries if s["attack"] == "pgd")
+        # Against the undefended run this would be 1/2; the JPEG clean run gives 0/1.
+        self.assertEqual(pgd_jpeg["untargeted_asr_num"], "0")
+        self.assertEqual(pgd_jpeg["untargeted_asr_denom"], "1")
+        self.assertEqual(pgd_jpeg["baseline"], "matched_defense")
+
+    def test_defense_params_must_match(self):
+        rows = (
+            _rows({"1": 1.0, "2": 1.0})
+            + _rows({"1": 1.0, "2": 0.0}, defense="jpeg", defense_params={"quality": 90})
+            + _rows({"1": 1.0, "2": 0.0}, **_JPEG, **_PGD)  # quality 50, no clean q=50 run
+        )
+        with self.assertWarns(UserWarning):
+            summaries = aggregate_rows(rows)
+        pgd_jpeg = next(s for s in summaries if s["attack"] == "pgd")
+        self.assertEqual(pgd_jpeg["baseline"], "undefended_fallback")
+
+    def test_falls_back_to_undefended_clean_run_with_warning(self):
+        rows = _rows({"1": 1.0, "2": 1.0}) + _rows({"1": 1.0, "2": 0.0}, **_JPEG, **_PGD)
+        with self.assertWarns(UserWarning):
+            summaries = aggregate_rows(rows)
+        pgd_jpeg = next(s for s in summaries if s["attack"] == "pgd")
+        self.assertEqual(pgd_jpeg["untargeted_asr_num"], "1")
+        self.assertEqual(pgd_jpeg["untargeted_asr_denom"], "2")
+        self.assertEqual(pgd_jpeg["baseline"], "undefended_fallback")
+
+    def test_undefended_attack_uses_undefended_clean_run(self):
+        rows = _rows({"1": 1.0, "2": 1.0}) + _rows({"1": 0.0, "2": 1.0}, **_PGD)
+        pgd = next(s for s in aggregate_rows(rows) if s["attack"] == "pgd")
+        self.assertEqual(pgd["baseline"], "matched_defense")
+        self.assertEqual(pgd["untargeted_asr_num"], "1")
+
+    def test_missing_baseline_warns_and_leaves_asr_empty(self):
+        rows = (
+            _rows({"1": 1.0}, seed=0)
+            + _rows({"1": 1.0}, seed=1)
+            + _rows({"1": 0.0}, seed=7, **_PGD)  # no clean run at seed 7, two candidates
+        )
+        with self.assertWarns(UserWarning):
+            summaries = aggregate_rows(rows)
+        pgd = next(s for s in summaries if s["attack"] == "pgd")
+        self.assertEqual(pgd["untargeted_asr"], "")
+        self.assertEqual(pgd["baseline"], "")
+
+    def test_single_clean_seed_is_reused_for_all_attack_seeds(self):
+        rows = _rows({"1": 1.0}, seed=0)
+        for seed in (1, 2, 3):
+            rows += _rows({"1": 0.0}, seed=seed, **_PGD)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            summaries = aggregate_rows(rows)
+        for s in summaries:
+            if s["attack"] == "pgd":
+                self.assertEqual(s["untargeted_asr_num"], "1")
+                self.assertEqual(s["baseline"], "matched_defense")
+
+    def test_ambiguous_clean_baselines_raise(self):
+        rows = _rows({"1": 1.0}) + _rows({"1": 1.0}, vision_encoder="clip-vit-l-336")
+        with self.assertRaises(ValueError):
+            aggregate_rows(rows)
+
+
+class SeedAverageTests(unittest.TestCase):
+    def _summaries(self):
+        rows = []
+        # Clean + random resize/pad at three seeds, plus PGD under it at the same seeds.
+        rrp = {"defense": "random_resize_pad", "defense_params": {"scale_range": [0.9, 1.1]}}
+        clean_accs = {1: {"1": 1.0, "2": 1.0}, 2: {"1": 1.0, "2": 1.0}, 3: {"1": 1.0, "2": 0.0}}
+        attack_accs = {1: {"1": 0.0, "2": 1.0}, 2: {"1": 0.0, "2": 0.0}, 3: {"1": 0.0, "2": 0.0}}
+        for seed in (1, 2, 3):
+            rows += _rows(clean_accs[seed], seed=seed, **rrp)
+            rows += _rows(attack_accs[seed], seed=seed, **rrp, **_PGD)
+        return aggregate_rows(rows)
+
+    def test_one_row_per_condition_with_mean_and_std(self):
+        averaged = average_over_seeds(self._summaries())
+        self.assertEqual(len(averaged), 2)
+        pgd = next(a for a in averaged if a["attack"] == "pgd")
+        self.assertEqual(pgd["n_seeds"], 3)
+        self.assertEqual(pgd["seeds"], "1;2;3")
+        self.assertEqual(pgd["n_examples"], "2")
+        self.assertEqual(pgd["baseline"], "matched_defense")
+        # Per-seed untargeted ASR: 1/2, 2/2, 1/1 -> mean 5/6.
+        self.assertAlmostEqual(float(pgd["untargeted_asr_mean"]), 5 / 6, places=5)
+        self.assertAlmostEqual(float(pgd["untargeted_asr_std"]), 0.288675, places=5)
+        # Per-seed accuracy: 0.5, 0, 0 -> mean 1/6.
+        self.assertAlmostEqual(float(pgd["accuracy_mean"]), 1 / 6, places=5)
+        self.assertEqual(pgd["targeted_asr_mean"], "")
+
+    def test_single_seed_has_empty_std(self):
+        summaries = aggregate_rows(_rows({"1": 1.0, "2": 0.0}))
+        (row,) = average_over_seeds(summaries)
+        self.assertEqual(row["n_seeds"], 1)
+        self.assertAlmostEqual(float(row["accuracy_mean"]), 0.5, places=5)
+        self.assertEqual(row["accuracy_std"], "")
+
+    def test_cli_writes_seed_average_csv(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            rows = []
+            for seed in (1, 2):
+                rows += _rows({"1": 1.0, "2": 1.0}, seed=seed)
+                rows += _rows({"1": 0.0, "2": float(seed == 1)}, seed=seed, **_PGD)
+            write_results(tmp / "runs" / "all.jsonl", rows)
+            out_csv, avg_csv = tmp / "summary.csv", tmp / "avg.csv"
+            proc = subprocess.run(
+                [
+                    sys.executable, "scripts/aggregate.py", str(tmp / "runs"),
+                    "-o", str(out_csv), "--seed-avg-output", str(avg_csv),
+                ],
+                cwd=repo_root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            with out_csv.open(encoding="utf-8", newline="") as handle:
+                self.assertEqual(len(list(csv.DictReader(handle))), 4)
+            with avg_csv.open(encoding="utf-8", newline="") as handle:
+                parsed = list(csv.DictReader(handle))
+            self.assertEqual(len(parsed), 2)
+            pgd = next(r for r in parsed if r["attack"] == "pgd")
+            # Seed 1: ASR 1/2, seed 2: ASR 2/2 -> mean 0.75.
+            self.assertAlmostEqual(float(pgd["untargeted_asr_mean"]), 0.75, places=5)
 
 
 if __name__ == "__main__":
