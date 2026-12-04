@@ -136,7 +136,12 @@ execution are separate checks from the defense-module tests.
 
 ```python
 import torch
-from src.defenses import JPEGDefense, GaussianBlurDefense, BitDepthDefense
+from src.defenses import (
+    BitDepthDefense,
+    GaussianBlurDefense,
+    JPEGDefense,
+    RandomResizePadDefense,
+)
 
 # Arbitrary example dimensions; the defenses do not impose a model resolution.
 x = torch.rand(2, 3, 17, 29)
@@ -144,6 +149,7 @@ defenses = {
     "jpeg": JPEGDefense(quality=75),
     "blur": GaussianBlurDefense(sigma=1.0),
     "bit_depth": BitDepthDefense(bits=4),
+    "random_resize_pad": RandomResizePadDefense(scale_range=(0.9, 1.1), seed=42),
 }
 for name, defense in defenses.items():
     defended = defense.defend(x)  # defense(x) is also supported.
@@ -168,6 +174,7 @@ canonical-image preparation is planned in
 | `JPEGDefense` | Quality 50/75/90; default 75; API accepts integer 1–100 | Pillow RGB JPEG on CPU, then restore device; detached output; later BPDA required |
 | `GaussianBlurDefense` | Sigma 0.5/1.0/1.5; default 1.0; kernels 5/7/11 | PyTorch on the input device; real gradients retained |
 | `BitDepthDefense` | 3/4/5 bits; default 4 | PyTorch on the input device; detached output; later BPDA required |
+| `RandomResizePadDefense` | `scale_range=(0.9, 1.1)`, `target_size` (e.g. `336` or input `(H, W)`), `seed` | PyTorch bilinear rescale + random pad/crop; real gradients retained; EOT for adaptive attacks |
 
 JPEG rounds to 8-bit pixels using ties to even, with explicit 4:2:0 subsampling,
 `optimize=False`, and `progressive=False`. It is lossy even at quality 100;
@@ -187,41 +194,40 @@ accept only the listed experiment presets.
 These border, kernel-truncation, and rounding policies are explicit
 implementation choices, not a claim of exact reproduction of a paper's settings.
 
-## Use the model wrappers
+**Stochasticity in `RandomResizePadDefense`:** `RandomResizePadDefense` uses a
+dedicated CPU `torch.Generator` when `seed` is set so it is reproducible without
+mutating global RNG state. In evaluation, construct the defense with the run's
+`seed` (the JSONL `seed` column) rather than logging it in `defense_params`, so
+runs that differ only in seed group into one condition. Either use one fixed
+`seed` for single-pass reproducibility, or run a small set of distinct seeds and
+pass `--seed-avg-output` to `scripts/aggregate.py` to get the mean and std
+across seeds.
 
-Both models share one interface, selected by the same names used in results and
-configs. Load one model per process; they do not fit together on a 10 GB slice.
+The generator is stateful: each call advances it, so the transform applied to a
+given example depends on the seed **and** on the example order and batch size
+that came before it. Re-running a single example with the logged `seed`
+reproduces its transform only if it is fed in the same position of the same
+batch sequence.
 
-```python
-from src.models import load_model
-from src.defenses import JPEGDefense
+### Prepare the VQA v2 evaluation subset
 
-vlm = load_model("qwen2.5-vl-3b")        # or "llava-1.5-7b-4bit"
-vlm.answer(pil_image, "What color is the bus?")
-vlm.answer(JPEGDefense(75)(x), "What color is the bus?")  # x: (1,3,336,336) in [0,1]
-```
-
-| Name | Model | Precision | Use |
-| --- | --- | --- | --- |
-| `qwen2.5-vl-3b` | `Qwen/Qwen2.5-VL-3B-Instruct` | bf16, sdpa, 336×336 pinned (24×24 grid) | White-box target |
-| `llava-1.5-7b-4bit` | `llava-hf/llava-1.5-7b-hf` | NF4 LM, bf16 compute; vision tower, projector, `lm_head` unquantized | Transfer/defense evaluation; inference only |
-
-- Input: PIL image (any size; shortest-side resize to 336 + center crop until
-  #12 lands) or a float tensor `(3,336,336)` / `(1,3,336,336)` in `[0,1]`, used
-  without an 8-bit round trip.
-- Prompt: `{question}\nAnswer the question using a single word or phrase.`, in
-  Qwen's chat template or LLaVA's `USER: <image>\n... ASSISTANT:` format.
-- Greedy decoding, `max_new_tokens=10`, seed 0, under `torch.inference_mode()`.
-  Only new tokens are decoded and whitespace is stripped.
-- Models load frozen and in `eval()`. `answer` raises if the model is in
-  `train()` mode, so attack code that enables gradient checkpointing must switch
-  back with `model.eval()` first.
-
-Sanity-check a model on GPU (prints answers, generate peak memory, and median
-seconds per example):
+The fixed subset manifest (`50` dev + `200` eval examples, sampled with
+`seed=42`) is committed at `data/subset_vqav2.json` with `image_id`,
+`question_id`, `question`, and all 10 human answers. Images are not committed;
+download only the subset images individually (without downloading the full
+COCO `val2014` archive) via:
 
 ```bash
-uv run python -m scripts.check_models --model llava-1.5-7b-4bit --n 10
+python3 scripts/prepare_vqav2_subset.py --download-images
+```
+
+Load `(image, question, answers)` in Python with `src.eval.load_vqav2_subset`:
+
+```python
+from src.eval import load_vqav2_subset
+
+eval_ds = load_vqav2_subset(split="eval")
+image, question, answers = eval_ds[0]
 ```
 
 ## Validate on course JupyterHub
@@ -274,32 +280,89 @@ The live issue plan defines the following end-to-end flow:
    [transfer grid](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/30),
    [figures](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/31)).
 
-Planned entry points are `scripts/run_experiment.py`, `scripts/aggregate.py`,
-and `scripts/make_figures.py`. They do not exist yet. Exact data-download,
-configuration, table, and figure reproduction commands will be added as those
-components land; completion is tracked in
+`scripts/aggregate.py` is implemented; `scripts/run_experiment.py` and
+`scripts/make_figures.py` are still planned. Exact data-download, configuration,
+table, and figure reproduction commands will be added as those components land;
+completion is tracked in
 [#43](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/43).
 
 ### Metrics and results
 
-The planned metrics are VQA v2 soft-answer accuracy with standard answer
-normalization, accuracy under attack, untargeted ASR over clean-correct examples
-(report its correctness rule and denominator), targeted ASR from normalized
-target matches, and synchronized/warmed-up latency. See
+The evaluation metrics (implemented in `src/eval/` and aggregated by
+`scripts/aggregate.py`; see
 [#9](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/9),
 [#10](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/10),
-and [#11](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/11).
+and [#11](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/11))
+are:
 
-The current logging proposal is one JSONL row per example with fields:
+- **Accuracy (clean or under attack)**: mean VQA v2 soft accuracy (`vqa_acc`)
+  over **all** examples in the condition.
+- **Untargeted ASR**: fraction of **clean-correct** examples that become
+  incorrect under attack. "Clean-correct" is judged on the clean run
+  (`attack="none"`) with the **same defense and `defense_params`** as the
+  attack condition, so accuracy the defense loses on clean images is not
+  counted as attack success. If that clean run is missing, the aggregator falls
+  back to the undefended clean run (`defense="none"`) and warns. The
+  `baseline` column records which one was used (`matched_defense` or
+  `undefended_fallback`). The correctness rule (default `vqa_acc >= 1.0`,
+  configurable via `--correct-threshold`) and the denominator
+  (`untargeted_asr_denom`) are also reported in the summary CSV.
+- **Targeted ASR**: fraction of examples whose normalized output matches the
+  attack target string (`target_hit == true`). `target_hit` is `null` for
+  untargeted or clean runs, yielding an empty `targeted_asr` in the summary CSV.
+- **Latency**: per-example `latency_ms` (summarized as median and mean).
 
-```text
-example_id, model, vision_encoder, attack, eps, steps, defense,
-defense_params, adaptive, prediction, vqa_acc, target_hit, latency_ms, seed
+#### Comparison with Paredes La Torre et al. (paper note)
+
+Paredes La Torre et al. measure ASR on multimodal agents in a simulated
+e-commerce environment, not single-turn VQA, so our VQA numbers are **not
+directly comparable** to their reported ASRs (`52.6%` / `53.8%` / `66.9%`):
+
+| Aspect | Paredes La Torre et al. | This study (VQA v2) |
+| --- | --- | --- |
+| Task & environment | Multimodal agents in a simulated e-commerce environment | Single-turn VQA v2 (`example_id` subset) |
+| Reported ASR figures | `52.6%` / `53.8%` / `66.9%` (agent-environment attacks) | Reported per condition with accuracy under attack |
+| Untargeted ASR | Task/agent failure in interactive e-commerce episodes | Fraction of clean-correct VQA examples (`vqa_acc >= 1.0` by default) that become incorrect (`vqa_acc < threshold`) under attack, with denominator reported |
+| Targeted ASR | Agent steered to attacker-chosen e-commerce action/outcome | Fraction of examples whose normalized VQA prediction matches the target string (`target_hit == true`) |
+
+#### JSONL logging schema
+
+Every experiment writes one JSONL row per example (`src.eval.ResultRow`) with
+all 14 required fields:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `example_id` | `str` (or `int`, coerced to `str`) | Unique example identifier (e.g., VQA `question_id`) |
+| `model` | `str` | Target model ID (e.g., `Qwen/Qwen2.5-VL-3B-Instruct`) |
+| `vision_encoder` | `str` | Vision encoder / surrogate ID (e.g., `qwen2.5-vl`, `openai/clip-vit-large-patch14-336`) |
+| `attack` | `str` | Attack name (`none` for clean runs, `fgsm`, `bim`, `pgd`, etc.) |
+| `eps` | `float` | `[0, 1]` pixel-space $L_\infty$ budget (`0.0` for clean) |
+| `steps` | `int` | Optimization steps (`0` for clean, `1` for FGSM, etc.) |
+| `defense` | `str` | Defense name (`none`, `jpeg`, `gaussian_blur`, `bit_depth`, etc.) |
+| `defense_params` | `dict` | Defense hyperparameters (e.g., `{"quality": 75}` or `{}`) |
+| `adaptive` | `bool` | Whether the attack adapts to the defense (BPDA/EOT/differentiable) |
+| `prediction` | `str` | Raw model answer string |
+| `vqa_acc` | `float` | VQA v2 soft accuracy in `[0.0, 1.0]` |
+| `target_hit` | `bool \| null` | Whether normalized `prediction` matches target (`null` if untargeted/clean) |
+| `latency_ms` | `float` | Per-example latency in milliseconds (`>= 0.0`) |
+| `seed` | `int` | Random seed for the run |
+
+Aggregate any set of JSONL files or directories into a single summary CSV:
+
+```bash
+python3 scripts/aggregate.py results/ -o results/summary.csv
 ```
 
-Final schema/aggregation remain part of the implementation work. VQA results must
-not be presented as directly comparable to the reference paper's e-commerce-agent
-ASRs. No model accuracy, ASR, or experiment-runtime results are claimed here.
+The summary CSV has one row per condition **per seed**. To also get one row
+per condition with metrics averaged across seeds (`<metric>_mean`,
+`<metric>_std`, plus `n_seeds` and `seeds`), add `--seed-avg-output`:
+
+```bash
+python3 scripts/aggregate.py results/ -o results/summary.csv \
+    --seed-avg-output results/summary_seed_avg.csv
+```
+
+No model accuracy, ASR, or experiment-runtime results are claimed here.
 
 ## Contributing and project references
 
