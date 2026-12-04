@@ -37,9 +37,8 @@ def canonical_image(image: Image.Image) -> Image.Image:
     width, height = image.size
     if (width, height) == (SIDE, SIDE):
         return image
-    scale = SIDE / min(width, height)
-    new_w = SIDE if width <= height else max(SIDE, round(width * scale))
-    new_h = SIDE if height <= width else max(SIDE, round(height * scale))
+    new_w = SIDE if width <= height else SIDE * width // height
+    new_h = SIDE if height <= width else SIDE * height // width
     image = image.resize((new_w, new_h), Image.BICUBIC)
     left = (new_w - SIDE) // 2
     top = (new_h - SIDE) // 2

@@ -81,10 +81,19 @@ class ImagePreparationTests(unittest.TestCase):
                 self.assertEqual(image.mode, "RGB")
 
     def test_crop_matches_independent_reference(self):
-        image = pil_fixture(640, 480)
-        resized = image.resize((448, SIDE), Image.BICUBIC)
-        expected = resized.crop((56, 0, 56 + SIDE, SIDE))
-        self.assertEqual(canonical_image(image).tobytes(), expected.tobytes())
+        cases = (
+            ((640, 480), (448, SIDE)),
+            ((480, 640), (SIDE, 448)),
+            ((640, 427), (503, SIDE)),
+            ((427, 640), (SIDE, 503)),
+        )
+        for size, resized_size in cases:
+            with self.subTest(size=size):
+                image = pil_fixture(*size)
+                resized = image.resize(resized_size, Image.BICUBIC)
+                left, top = ((dim - SIDE) // 2 for dim in resized_size)
+                expected = resized.crop((left, top, left + SIDE, top + SIDE))
+                self.assertEqual(canonical_image(image).tobytes(), expected.tobytes())
 
     def test_canonical_pil_is_unchanged(self):
         image = pil_fixture(SIDE, SIDE)
