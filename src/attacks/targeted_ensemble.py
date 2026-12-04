@@ -42,6 +42,8 @@ def _features(features: Tensor, batch: int) -> Tensor:
 def image_targets(encoders: Mapping[str, Encoder], image: Tensor) -> dict[str, Tensor]:
     """Encode a target image separately in each surrogate's embedding space."""
     _image(image)
+    # A target must be encoded in each model's own coordinate system; even
+    # equal-sized feature vectors from two different models are not interchangeable.
     with torch.no_grad():
         return {name: _features(encode(image), len(image)).detach().clone()
                 for name, encode in encoders.items()}
@@ -65,6 +67,8 @@ class TargetedEnsembleAttack:
                        for name, encode in encoders.items())):
             raise ValueError("provide a target for every nonempty named callable surrogate")
         self.encoders = dict(encoders)
+        # Targets stay fixed during optimization. A detached copy also keeps later
+        # caller edits and target-encoder gradients out of the attack objective.
         self.targets = {}
         for name, target in targets.items():
             batch = target.shape[0] if isinstance(target, Tensor) and target.ndim else 0
@@ -84,6 +88,8 @@ class TargetedEnsembleAttack:
         target = self.targets[name].to(device=features.device, dtype=features.dtype)
         if target.shape[0] not in (1, len(x)) or target.shape[1] != features.shape[1]:
             raise ValueError("target must match its surrogate's feature dimension and batch")
+        # Compare directions within this encoder before combining scores. This
+        # prevents a model's feature scale or dimension from dominating the ensemble.
         return F.cosine_similarity(features, target, dim=-1).mean()
 
     def similarity(self, x: Tensor) -> dict[str, float]:
@@ -98,18 +104,23 @@ class TargetedEnsembleAttack:
         original = x.detach().clone()
         if self.eps == 0:
             return original
+        # Keep these bounds anchored to the clean image for every step; centering
+        # them on the previous iterate would let small updates exceed the budget.
         lower = (original - self.eps).clamp(0, 1)
         upper = (original + self.eps).clamp(0, 1)
         adversarial = original.clone()
         with torch.enable_grad():
             for _ in range(self.steps):
                 gradient = torch.zeros_like(original)
-                # Separate graphs avoid holding every surrogate activation at once.
+                # Separate graphs avoid holding every surrogate activation at once,
+                # so adding an encoder does not multiply peak activation memory.
                 for name in self.encoders:
                     leaf = adversarial.detach().requires_grad_(True)
                     score = self._similarity(name, leaf)
                     if not score.requires_grad:
                         raise ValueError("surrogate must be differentiable with respect to pixels")
+                    # We need pixel gradients only. Unlike backward(), this leaves
+                    # the surrogate parameters' existing .grad fields untouched.
                     grad, = torch.autograd.grad(score, leaf, allow_unused=True)
                     if grad is None or not torch.isfinite(grad).all():
                         raise ValueError("surrogate must produce finite pixel gradients")
@@ -133,13 +144,18 @@ def save_adversarial_png(adversarial: Tensor, reference: Tensor, path: str | Pat
         raise ValueError("PNG saving requires matching single-image batches")
     if adversarial.device != reference.device or adversarial.dtype != reference.dtype:
         raise ValueError("adversarial and reference must share dtype and device")
-    # Use float64 for integer bounds, permitting only roundoff at grid points.
+    # PNG stores integer pixel levels. Round the allowed interval inward so
+    # quantization cannot move a saved pixel outside the original clean-image budget.
+    # Float64 and the tiny allowance handle floating roundoff at exact grid points;
+    # the final decoded-pixel check below still enforces the budget.
     clean = reference.detach().double()
     lo = torch.ceil(((clean - eps).clamp(0, 1) * 255) - 1e-5)
     hi = torch.floor(((clean + eps).clamp(0, 1) * 255) + 1e-5)
     if (lo > hi).any():
         raise ValueError("budget contains no representable PNG pixel")
     pixels = torch.maximum(lo, torch.minimum(hi, (adversarial.detach().double() * 255).round()))
+    # Return these exact saved levels: evaluating the unquantized attack tensor
+    # would measure a different image from the PNG shared with the other models.
     decoded = (pixels / 255).to(reference)
     tolerance = 2 * torch.finfo(reference.dtype).eps
     if (decoded - reference).abs().max().item() > eps + tolerance:
