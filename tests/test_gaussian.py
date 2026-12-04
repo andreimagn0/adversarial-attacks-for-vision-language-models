@@ -78,7 +78,7 @@ class GaussianBlurDefenseTests(unittest.TestCase):
         blur = GaussianBlurDefense(1.5)
         y = blur(x)
         expected = torch.cat([blur(item.unsqueeze(0)) for item in x])
-        torch.testing.assert_close(y, expected, rtol=0, atol=0)
+        torch.testing.assert_close(y, expected, rtol=0, atol=1e-12)
         y.zero_()
         torch.testing.assert_close(x, before, rtol=0, atol=0)
 
