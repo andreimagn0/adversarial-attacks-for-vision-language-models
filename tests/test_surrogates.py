@@ -2,19 +2,27 @@
 
 Most tests use tiny randomly initialized encoders built from config, so they run
 on CPU with no downloads. The final test loads the real
-``openai/clip-vit-base-patch16`` and is skipped when HF is offline.
+``openai/clip-vit-base-patch16`` and is skipped when HF is offline. Classes that
+need ``transformers`` or ``open_clip`` skip when it is not installed.
 """
 
+import importlib.util
 import os
 import unittest
 
 import torch
 from torch import nn
-from transformers import CLIPVisionConfig, CLIPVisionModelWithProjection
 
-import open_clip
-from open_clip.transformer import VisionTransformer
+HAS_TRANSFORMERS = importlib.util.find_spec("transformers") is not None
+HAS_OPEN_CLIP = importlib.util.find_spec("open_clip") is not None
 
+if HAS_TRANSFORMERS:
+    from transformers import CLIPVisionConfig, CLIPVisionModelWithProjection
+if HAS_OPEN_CLIP:
+    import open_clip
+    from open_clip.transformer import VisionTransformer
+
+from src.models.preprocess import to_clip_inputs
 from src.attacks.surrogates import (
     BLACK_BOX,
     GRAY_BOX,
@@ -94,6 +102,7 @@ class RegistryTests(unittest.TestCase):
         gray = [s.source for s in REGISTRY.values() if s.threat_model == GRAY_BOX]
         self.assertEqual(gray, ["openai/clip-vit-large-patch14-336"])
 
+    @unittest.skipUnless(HAS_OPEN_CLIP, "needs open_clip")
     def test_open_clip_tag_is_laion_l14(self):
         spec = REGISTRY["open-clip-vit-l-14-laion2b"]
         self.assertEqual((spec.source, spec.pretrained), ("ViT-L-14", "laion2b_s32b_b82k"))
@@ -179,11 +188,12 @@ class _EncoderContract:
             s.embed(torch.rand(2, 3, 32, 32, dtype=torch.float64).numpy())
 
 
+@unittest.skipUnless(HAS_TRANSFORMERS, "needs transformers")
 class HFTinyContractTests(_EncoderContract, unittest.TestCase):
     def make_surrogate(self):
         return tiny_hf_surrogate()
 
-    def test_patch_features_match_hidden_states_minus_one(self):
+    def test_patch_features_match_hidden_states_minus_two(self):
         s = self.make_surrogate()
         x = random_pixels(batch=2, size=32)
         pixels = s.preprocess(x)
@@ -194,9 +204,26 @@ class HFTinyContractTests(_EncoderContract, unittest.TestCase):
         )
 
 
+@unittest.skipUnless(HAS_OPEN_CLIP, "needs open_clip")
 class OpenCLIPTinyContractTests(_EncoderContract, unittest.TestCase):
     def make_surrogate(self):
         return tiny_open_clip_surrogate()
+
+    def test_patch_features_are_the_last_block_input(self):
+        s = self.make_surrogate()
+        x = random_pixels(batch=2, size=32)
+        seen = []
+        hook = s.model.visual.transformer.resblocks[-1].register_forward_pre_hook(
+            lambda module, args: seen.append(args[0])
+        )
+        try:
+            with torch.no_grad():  # test oracle only
+                s.model.encode_image(s.preprocess(x))
+        finally:
+            hook.remove()
+        torch.testing.assert_close(
+            s.patch_features(x), seen[0][:, 1:, :], atol=1e-6, rtol=1e-5
+        )
 
     def test_embed_matches_encode_image(self):
         s = self.make_surrogate()
@@ -208,7 +235,16 @@ class OpenCLIPTinyContractTests(_EncoderContract, unittest.TestCase):
         torch.testing.assert_close(s.embed(x), expected, atol=1e-6, rtol=1e-5)
 
 
+@unittest.skipUnless(HAS_TRANSFORMERS, "needs transformers")
 class PreprocessTests(unittest.TestCase):
+    def test_matches_target_wrapper_at_336(self):
+        # No resize at 336 px: the gray-box surrogate sees #12's CLIP input.
+        s = tiny_hf_surrogate(input_size=336)
+        x = random_pixels(batch=1, size=336)
+        torch.testing.assert_close(
+            s.preprocess(x), to_clip_inputs(x, OPENAI_MEAN, OPENAI_STD)
+        )
+
     def test_normalized_range_matches_spec_constants(self):
         s = tiny_hf_surrogate(input_size=28)
         out = s.preprocess(torch.stack([torch.zeros(3, 28, 28), torch.ones(3, 28, 28)]))
@@ -229,6 +265,7 @@ class PreprocessTests(unittest.TestCase):
         self.assertLessEqual(out.max().item(), hi.item() + 1e-5)
 
 
+@unittest.skipUnless(HAS_TRANSFORMERS, "needs transformers")
 class DownloadGatedTest(unittest.TestCase):
     def test_real_clip_vit_base_patch16_embed(self):
         offline = os.environ.get("HF_HUB_OFFLINE", "").lower() in ("1", "true", "yes")

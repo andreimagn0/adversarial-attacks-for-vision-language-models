@@ -1,6 +1,7 @@
 """Differentiable CLIP surrogate encoders for transfer attacks.
 
-Contract (see AGENTS.md "Technical contract"):
+Used by the embedding-disruption (#19), spectral (#20) and ensemble (#22)
+attacks. Contract:
 
 * Inputs are float tensors ``(B, 3, H, W)`` in **[0, 1] pixel space**. The
   attack budget lives in that space; normalization below never redefines it.
