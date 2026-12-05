@@ -1,0 +1,20 @@
+# Preparation example; course_backend is not implemented on main yet.
+model: qwen2.5-vl-3b
+vision_encoder: qwen2.5-vl
+backend: course_backend:create
+provenance: replace-with-adapter-commit-model-revision-and-preprocessing-version
+subset: data/subset_vqav2.json
+seed: 0
+adaptive: false
+attack:
+  name: pgd
+  eps: 0.03137254901960784  # 8/255 in [0,1] pixels
+  steps: 30
+  params:
+    eot_samples: 1
+    target: null
+defenses:
+  - name: none
+    params: {}
+  - name: jpeg
+    params: {quality: 75}
