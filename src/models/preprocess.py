@@ -110,6 +110,8 @@ def save_adv_png(x: torch.Tensor, path: Union[str, Path]) -> None:
         if x.shape[0] != 1:
             raise ValueError("save_adv_png takes one image; got a batch")
         x = x[0]
+    if x.dtype in (torch.float16, torch.bfloat16):
+        x = x.float()
     arr = (x.detach().clamp(0, 1).cpu() * 255).round().to(torch.uint8)
     Image.fromarray(arr.permute(1, 2, 0).numpy(), mode="RGB").save(str(path), format="PNG")
 
