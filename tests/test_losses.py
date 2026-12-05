@@ -19,8 +19,9 @@ from torch import nn
 from torch.nn import functional as F
 
 from src.attacks import TARGET_STRING, loss_fn, most_common_answer
-from src.attacks.losses import INSTRUCTION, _build_inputs
+from src.attacks.losses import _build_inputs
 from src.models.preprocess import to_qwen_inputs
+from src.models.qwen import EXPECTED_GRID_THW, QwenVL
 
 SIDE = 56  # 4x4 patches -> 4 visual tokens
 IMAGE_ID, END_ID, START_ID = 300, 301, 302
@@ -83,6 +84,13 @@ class MergingProcessor(StubProcessor):
         return ids[:-1] + [299] + super().tokenize(tail[1:], n_image)
 
 
+class WrapperProcessor(StubProcessor):
+    """Accepts the call made by ``QwenVL.build_inputs`` so its messages can be read."""
+
+    def __call__(self, text, images, **kwargs):
+        return {"image_grid_thw": torch.tensor(EXPECTED_GRID_THW)}
+
+
 class StubModel(nn.Module):
     """Tiny causal 'VLM': pooled patches replace the image placeholder embeddings."""
 
@@ -97,7 +105,7 @@ class StubModel(nn.Module):
         self.eval()
         self.config = types.SimpleNamespace(image_token_id=IMAGE_ID)
         self.fail = fail
-        self.is_gradient_checkpointing = False
+        self.is_activation_checkpointing = False
         self.checkpoint_calls = []
         self.seen = None
 
@@ -109,9 +117,9 @@ class StubModel(nn.Module):
     def device(self):
         return self.head.weight.device
 
-    def gradient_checkpointing_enable(self, gradient_checkpointing_kwargs):
-        self.checkpoint_calls.append(gradient_checkpointing_kwargs)
-        self.is_gradient_checkpointing = True
+    def activation_checkpointing_enable(self, activation_checkpointing_kwargs):
+        self.checkpoint_calls.append(activation_checkpointing_kwargs)
+        self.is_activation_checkpointing = True
 
     def forward(self, input_ids, pixel_values, image_grid_thw, labels, **kwargs):
         self.seen = dict(
@@ -188,13 +196,11 @@ class TestLabelMasking(unittest.TestCase):
                 self.assertTrue((inputs["input_ids"] >= 0).all())
 
     def test_prompt_matches_eval_wrapper(self):
-        processor = StubProcessor()
-        _build_inputs(processor, "What is it?", "dog", SIDE, SIDE, False)
-        self.assertEqual(INSTRUCTION, "Answer the question using a single word or phrase.")
-        self.assertEqual(processor.messages, [{"role": "user", "content": [
-            {"type": "image"},
-            {"type": "text", "text": f"What is it?\n{INSTRUCTION}"},
-        ]}])
+        attack, evaluation = StubProcessor(), WrapperProcessor()
+        _build_inputs(attack, "What is it?", "dog", SIDE, SIDE, False)
+        QwenVL(None, evaluation).build_inputs(None, "What is it?")
+        self.assertIsNotNone(evaluation.messages)
+        self.assertEqual(attack.messages, evaluation.messages)
 
     def test_boundary_mismatch_raises(self):
         with self.assertRaisesRegex(ValueError, "boundary"):

@@ -31,14 +31,13 @@ import torch
 from PIL import Image
 from torch import Tensor
 
+from src.models.base import question_text
 from src.models.preprocess import MERGE, PATCH, to_qwen_inputs
 
 # Chosen by the owner. A clean prediction that already equals the target must be
 # excluded from targeted ASR; that belongs to #10.
 TARGET_STRING = "banana"
 
-# Same user text as the eval wrapper (#8).
-INSTRUCTION = "Answer the question using a single word or phrase."
 END_OF_TURN = "<|im_end|>"
 IGNORE_INDEX = -100
 MODES = ("untargeted", "targeted")
@@ -99,7 +98,7 @@ def _build_inputs(
     """
     messages = [{"role": "user", "content": [
         {"type": "image"},
-        {"type": "text", "text": f"{question}\n{INSTRUCTION}"},
+        {"type": "text", "text": question_text(question)},  # shared with eval (#8)
     ]}]
     prompt = processor.apply_chat_template(
         messages, add_generation_prompt=True, tokenize=False
@@ -225,9 +224,11 @@ def loss_fn(
 
         was_training = model.training
         try:
-            if not model.is_gradient_checkpointing:
-                model.gradient_checkpointing_enable(
-                    gradient_checkpointing_kwargs={"use_reentrant": False}
+            # HF's current name for gradient checkpointing; the gradient_*
+            # spellings are removed in transformers v6.
+            if not model.is_activation_checkpointing:
+                model.activation_checkpointing_enable(
+                    activation_checkpointing_kwargs={"use_reentrant": False}
                 )
             model.train()
             ce = model(**inputs, labels=labels.to(device), use_cache=False).loss
