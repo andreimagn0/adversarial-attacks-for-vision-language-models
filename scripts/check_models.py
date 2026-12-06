@@ -1,25 +1,28 @@
 """Issue #8 sanity check: run one model wrapper on a few VQA v2 val examples.
 
-Prints each answer next to the VQA majority answer, flags empty answers, prompt
-echo, and long answers, and reports generate peak memory and median seconds per
-example (excluding the first, warm-up example). Run one model per process.
+Prints each answer next to the VQA majority answer and its VQA accuracy, flags
+empty answers, prompt echo, and long answers, and reports generate peak memory
+and median seconds per example (excluding the first, warm-up example). Run one
+model per process.
 
-Until the #3 dev split lands, examples are the first N rows of VQA v2 val,
-streamed from the Hugging Face Hub (no full download). This is not the #3 split.
+Examples are the first N of the committed #3 manifest split (default: 10 ``dev``
+examples of ``data/subset_vqav2.json``); fetch the images first with
+``scripts/prepare_vqav2_subset.py --download-images``.
 
 Usage (from the repo root, on a GPU session):
     uv run python -m scripts.check_models --model qwen2.5-vl-3b
-    uv run python -m scripts.check_models --model llava-1.5-7b-4bit --n 10
-
-Consecutive VQA v2 rows share images (several questions per image).
+    uv run python -m scripts.check_models --model llava-1.5-7b-4bit --n 50
 """
 
 import argparse
+from collections import Counter
 import statistics
 import time
 
 import torch
 
+from src.eval import load_vqav2_subset
+from src.eval.vqa_metric import vqa_accuracy
 from src.models import MODEL_NAMES, load_model
 
 ECHO_MARKERS = ("answer the question", "single word or phrase", "user:", "assistant", "<image>")
@@ -27,14 +30,6 @@ ECHO_MARKERS = ("answer the question", "single word or phrase", "user:", "assist
 
 def gb(nbytes: int) -> float:
     return nbytes / 1024**3
-
-
-def stream_examples(dataset: str, split: str, n: int):
-    from datasets import load_dataset
-
-    rows = load_dataset(dataset, split=split, streaming=True)
-    for row in rows.take(n):
-        yield row
 
 
 def flags(answer: str, question: str) -> list[str]:
@@ -49,13 +44,37 @@ def flags(answer: str, question: str) -> list[str]:
     return out
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(
+        description="#8: run one model wrapper on the committed VQA v2 subset."
+    )
     ap.add_argument("--model", required=True, choices=MODEL_NAMES)
-    ap.add_argument("--n", type=int, default=10, help="number of examples")
-    ap.add_argument("--dataset", default="lmms-lab/VQAv2")
-    ap.add_argument("--split", default="validation")
-    args = ap.parse_args()
+    ap.add_argument("--manifest", default="data/subset_vqav2.json",
+                    help="subset manifest (default: data/subset_vqav2.json)")
+    ap.add_argument("--split", default="dev", choices=("dev", "eval"),
+                    help="manifest split (default: dev)")
+    ap.add_argument("--images-dir", default="data/images/val2014",
+                    help="COCO val2014 images (default: data/images/val2014)")
+    ap.add_argument("--n", type=int, default=10,
+                    help="first N examples of the split (default: 10)")
+    return ap.parse_args(argv)
+
+
+def load_examples(args):
+    """Open the manifest split and fail before any model loads if images are missing."""
+    subset = load_vqav2_subset(args.manifest, args.images_dir, split=args.split, limit=args.n)
+    missing = subset.missing_images()
+    if missing:
+        raise SystemExit(
+            f"{len(missing)} image(s) missing from {args.images_dir} (first: {missing[0]}). "
+            "Run: uv run python scripts/prepare_vqav2_subset.py --download-images"
+        )
+    return subset
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    subset = load_examples(args)
 
     assert torch.cuda.is_available(), "No CUDA device visible"
     print(f"torch {torch.__version__} | {torch.cuda.get_device_name(0)} | "
@@ -66,24 +85,28 @@ def main():
     print(f"loaded {vlm!r}: allocated {gb(torch.cuda.memory_allocated()):.2f} GB")
     torch.cuda.reset_peak_memory_stats()
 
-    times, flagged = [], 0
-    for i, ex in enumerate(stream_examples(args.dataset, args.split, args.n)):
-        question = ex["question"]
+    times, accs, flagged = [], [], 0
+    for i in range(len(subset)):
+        image, question, answers = subset[i]
+        qid = subset.get_metadata(i).question_id
         torch.cuda.synchronize()
         t0 = time.perf_counter()
-        answer = vlm.answer(ex["image"], question)
+        answer = vlm.answer(image, question)
         torch.cuda.synchronize()
         times.append(time.perf_counter() - t0)
+        accs.append(vqa_accuracy(answer, answers))
         f = flags(answer, question)
         flagged += bool(f)
-        print(f"[{i:02d}] qid={ex['question_id']} | {question!r} -> {answer!r} "
-              f"(gt {ex['multiple_choice_answer']!r}) {times[-1]:.2f}s {' '.join(f)}")
+        majority = Counter(answers).most_common(1)[0][0]
+        print(f"[{i:02d}] qid={qid} | {question!r} -> {answer!r} "
+              f"(gt {majority!r}, acc {accs[-1]:.2f}) {times[-1]:.2f}s {' '.join(f)}")
 
     peak = gb(torch.cuda.max_memory_allocated())
     steady = times[1:] if len(times) > 1 else times
     print(f"\n===== RESULTS: {args.model} (paste into issue #8) =====")
     print(f"GPU: {torch.cuda.get_device_name(0)} | torch {torch.__version__}")
-    print(f"Examples: {len(times)} from {args.dataset}:{args.split} (first rows, streamed)")
+    print(f"Examples: {len(times)} from {args.manifest} split={args.split}")
+    print(f"Mean VQA accuracy: {statistics.mean(accs):.3f} (sanity check, not a reported number)")
     print(f"Peak memory generate (max_memory_allocated): {peak:.2f} GB")
     print(f"Seconds per example: {statistics.median(steady):.2f} s (median, excl. warm-up)")
     print(f"Flagged answers (empty/echo/long): {flagged}/{len(times)}")

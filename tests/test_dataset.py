@@ -93,6 +93,32 @@ class VQAv2SubsetTests(unittest.TestCase):
             self.assertIsInstance(question, str)
             self.assertEqual(len(answers), 10)
 
+    def test_limit_and_missing_images(self):
+        q_payload, a_payload = _synthetic_vqa_payloads(12)
+        examples = sample_vqav2_subset(q_payload, a_payload, n_eval=6, n_dev=4, seed=7)
+        dev = [ex for ex in examples if ex.split == "dev"]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            manifest = save_subset_manifest(examples, tmp / "subset_vqav2.json", seed=7)
+            images_dir = tmp / "images"
+            images_dir.mkdir()
+
+            first_two = load_vqav2_subset(manifest, images_dir, split="dev", limit=2)
+            self.assertEqual(
+                [first_two.get_metadata(i).question_id for i in range(len(first_two))],
+                [ex.question_id for ex in dev[:2]],
+            )
+            self.assertEqual(len(load_vqav2_subset(manifest, images_dir, split="dev", limit=99)), 4)
+            for bad in (0, -1):
+                with self.subTest(limit=bad), self.assertRaises(ValueError):
+                    load_vqav2_subset(manifest, images_dir, split="dev", limit=bad)
+
+            expected_missing = list(dict.fromkeys(images_dir / ex.image_filename for ex in dev[:2]))
+            self.assertEqual(first_two.missing_images(), expected_missing)
+            Image.new("RGB", (8, 8)).save(images_dir / dev[0].image_filename)
+            self.assertNotIn(images_dir / dev[0].image_filename, first_two.missing_images())
+
     def test_committed_subset_manifest_if_present(self):
         repo_root = Path(__file__).resolve().parent.parent
         manifest = repo_root / "data" / "subset_vqav2.json"

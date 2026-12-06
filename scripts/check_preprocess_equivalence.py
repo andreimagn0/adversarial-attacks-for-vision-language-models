@@ -7,9 +7,9 @@ same prompt tokens:
 It reports the largest ``pixel_values`` difference and whether the greedy answers
 are identical.
 
-Needs the #8 wrappers (``src.models.load_model``) and a GPU. Until the #3 dev
-split lands, examples are the first N rows of VQA v2 val, streamed from the
-Hugging Face Hub (same stand-in as ``scripts/check_models.py``). Run one model
+Examples come from the committed #3 manifest (default: all 50 ``dev`` examples
+of ``data/subset_vqav2.json``); fetch the images first with
+``scripts/prepare_vqav2_subset.py --download-images``. Needs a GPU. Run one model
 per process, from the repo root:
 
     uv run python -m scripts.check_preprocess_equivalence --model qwen2.5-vl-3b
@@ -17,29 +17,60 @@ per process, from the repo root:
 """
 
 import argparse
+import subprocess
 
 import torch
 from PIL import Image
 
+from src.eval import load_vqav2_subset
 from src.models.preprocess import canonicalize, to_clip_inputs, to_qwen_inputs
 
 MODELS = ("qwen2.5-vl-3b", "llava-1.5-7b-4bit")
 
 
-def main():
-    ap = argparse.ArgumentParser()
+def parse_args(argv=None):
+    ap = argparse.ArgumentParser(
+        description="#12: compare the stock HF image processor with the torch "
+        "preprocessing path on the committed VQA v2 subset."
+    )
     ap.add_argument("--model", required=True, choices=MODELS)
-    ap.add_argument("--n", type=int, default=50)
-    ap.add_argument("--dataset", default="lmms-lab/VQAv2")
-    ap.add_argument("--split", default="validation")
-    args = ap.parse_args()
+    ap.add_argument("--manifest", default="data/subset_vqav2.json",
+                    help="subset manifest (default: data/subset_vqav2.json)")
+    ap.add_argument("--split", default="dev", choices=("dev", "eval"),
+                    help="manifest split (default: dev)")
+    ap.add_argument("--images-dir", default="data/images/val2014",
+                    help="COCO val2014 images (default: data/images/val2014)")
+    ap.add_argument("--n", type=int, default=None,
+                    help="first N examples of the split (default: all)")
+    return ap.parse_args(argv)
 
-    from datasets import load_dataset
 
+def load_examples(args):
+    """Open the manifest split and fail before any model loads if images are missing."""
+    subset = load_vqav2_subset(args.manifest, args.images_dir, split=args.split, limit=args.n)
+    missing = subset.missing_images()
+    if missing:
+        raise SystemExit(
+            f"{len(missing)} image(s) missing from {args.images_dir} (first: {missing[0]}). "
+            "Run: uv run python scripts/prepare_vqav2_subset.py --download-images"
+        )
+    return subset
+
+
+def commit_sha():
     try:
-        from src.models import MAX_NEW_TOKENS, load_model
-    except ImportError as e:
-        raise SystemExit("needs the #8 model wrappers (src.models.load_model)") from e
+        return subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    subset = load_examples(args)
+
+    from src.models import MAX_NEW_TOKENS, load_model
 
     assert torch.cuda.is_available(), "No CUDA device visible"
     vlm = load_model(args.model)
@@ -58,9 +89,11 @@ def main():
 
     agree = total = 0
     worst = 0.0
-    rows = load_dataset(args.dataset, split=args.split, streaming=True)
-    for row in rows.take(args.n):
-        u8 = canonicalize(row["image"])
+    mismatched = []
+    for i in range(len(subset)):
+        image, question, _ = subset[i]
+        qid = subset.get_metadata(i).question_id
+        u8 = canonicalize(image)
         x = u8.float().div(255)
         stock = ip(images=[Image.fromarray(u8.permute(1, 2, 0).numpy())], return_tensors="pt")
         if args.model.startswith("qwen"):
@@ -70,7 +103,7 @@ def main():
             wrapped = to_clip_inputs(x[None], ip.image_mean, ip.image_std)
         worst = max(worst, (wrapped - stock["pixel_values"].float()).abs().max().item())
 
-        base = dict(vlm.build_inputs(x, row["question"]).to(vlm.device, dtype=vlm.model.dtype))
+        base = dict(vlm.build_inputs(x, question).to(vlm.device, dtype=vlm.model.dtype))
         like = base["pixel_values"]
         a, b = (
             answer(dict(base, pixel_values=pv.to(device=like.device, dtype=like.dtype)))
@@ -79,12 +112,15 @@ def main():
         agree += a == b
         total += 1
         if a != b:
-            print(f"MISMATCH qid={row['question_id']}: processor {a!r} vs wrapper {b!r}")
+            mismatched.append(qid)
+            print(f"MISMATCH question_id={qid}: processor {a!r} vs wrapper {b!r}")
 
-    print(f"===== #12 equivalence: {args.model} =====")
-    print(f"Examples: {total} from {args.dataset}:{args.split} (first rows, streamed)")
+    print(f"===== #12 equivalence: {args.model} (paste into issue #12) =====")
+    print(f"GPU: {torch.cuda.get_device_name(0)} | torch {torch.__version__} | commit {commit_sha()}")
+    print(f"Examples: {total} from {args.manifest} split={args.split}")
     print(f"Max |pixel_values| difference: {worst:.2e}")
     print(f"Identical answers: {agree}/{total}")
+    print(f"Mismatched question_ids: {', '.join(map(str, mismatched)) or 'none'}")
 
 
 if __name__ == "__main__":
