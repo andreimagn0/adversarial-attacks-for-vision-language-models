@@ -1,0 +1,383 @@
+"""Issue #21: do CLIP-crafted adversarial images transfer to LLaVA and Qwen2.5-VL?
+
+Reads the images written by the #19 attack runner,
+
+    <attacks>/<surrogate>/attack_log.jsonl
+    <attacks>/<surrogate>/<variant>/eps<N>/<question_id>.png
+
+runs the clean image and every attacked image of each selected example through
+one target model, and appends one #10 result row per image to
+``<out>/<model>.jsonl``. It then writes ``<out>/summary.csv`` (accuracy and ASR
+from ``scripts/aggregate.py``) and ``<out>/summary.md`` over every model file in
+``<out>``. Load one model per process.
+
+Row conventions (the schema has no surrogate or variant field):
+
+* ``attack`` is ``embed_<variant>@<surrogate>``, or ``none`` for the clean image.
+* ``vision_encoder`` is the *target's* encoder.
+* ``eps`` is in [0, 1] pixel space.
+* ``seed`` is the attack run's base seed: the log stores ``base + question_id``.
+
+The clean rows are produced here, on the same GPU as the attacked rows, so that
+ASR does not mix hardware. Before any model is loaded, every PNG is checked
+against its eps budget around the canonical 336x336 clean image.
+
+Re-running skips rows already in the output file. Dev and eval runs need
+different ``--out`` directories.
+
+Usage (from the repo root, on a GPU session):
+    uv run python -m scripts.eval_transfer --model llava-1.5-7b-4bit --attacks results/embedding_attack
+    uv run python -m scripts.eval_transfer --model qwen2.5-vl-3b --attacks results/embedding_attack
+    uv run python -m scripts.eval_transfer --summarize
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from collections.abc import Callable, Iterable, Sequence
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import statistics
+import time
+from typing import Any, Optional
+
+import torch
+from PIL import Image
+
+from scripts.aggregate import aggregate_rows, write_summary_csv
+from src.eval import (
+    ResultRow,
+    VQAExample,
+    append_result,
+    download_subset_images,
+    load_results,
+    load_subset_manifest,
+)
+from src.eval.vqa_metric import vqa_accuracy
+from src.models import MODEL_NAMES
+from src.models.preprocess import canonicalize, check_linf, load_png
+
+# Same values as the clean baseline rows (#11).
+VISION_ENCODERS = {
+    "qwen2.5-vl-3b": "qwen2.5-vl",
+    "llava-1.5-7b-4bit": "clip-vit-l-336",
+}
+# Targets whose vision encoder is itself one of the surrogates (gray-box).
+SHARED_ENCODER = {"llava-1.5-7b-4bit": "clip-vit-large-patch14-336"}
+
+CLEAN = "none"
+LOG_FIELDS = ("example_id", "surrogate", "variant", "eps_255", "steps", "seed", "png")
+
+
+@dataclass(frozen=True)
+class Item:
+    """One image to evaluate: a clean example (``png is None``) or an attacked PNG."""
+
+    example: VQAExample
+    attack: str
+    eps: float
+    steps: int
+    seed: int
+    png: Optional[Path] = None
+
+    @property
+    def key(self) -> tuple[str, str, float, int, int]:
+        return (str(self.example.question_id), self.attack, self.eps, self.steps, self.seed)
+
+
+def attack_name(variant: str, surrogate: str) -> str:
+    return f"embed_{variant}@{surrogate}"
+
+
+def split_attack_name(attack: str) -> tuple[str, str]:
+    """``embed_<variant>@<surrogate>`` -> ``(variant, surrogate)``."""
+    head, _, surrogate = attack.partition("@")
+    if not head.startswith("embed_") or not surrogate:
+        raise ValueError(f"not an embedding attack name: {attack!r}")
+    return head[len("embed_"):], surrogate
+
+
+def read_attack_logs(attacks_dir: str | Path) -> list[dict[str, Any]]:
+    """Rows of every ``<attacks_dir>/*/attack_log.jsonl``; the last row per PNG wins."""
+    logs = sorted(Path(attacks_dir).glob("*/attack_log.jsonl"))
+    if not logs:
+        raise FileNotFoundError(f"no */attack_log.jsonl under {attacks_dir}")
+    latest: dict[str, dict[str, Any]] = {}
+    for log in logs:
+        for number, line in enumerate(log.read_text(encoding="utf-8").splitlines(), start=1):
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            missing = [field for field in LOG_FIELDS if field not in row]
+            if missing:
+                raise ValueError(f"{log}:{number}: missing fields {missing}")
+            latest[row["png"]] = row
+    return list(latest.values())
+
+
+def build_items(
+    examples: Sequence[VQAExample],
+    log_rows: Iterable[dict[str, Any]],
+    attacks_dir: str | Path,
+    *,
+    clean_seed: int = 0,
+) -> list[Item]:
+    """Per example: the clean image, then its attacked images in a fixed order.
+
+    Log rows for examples outside ``examples`` are ignored.
+    """
+    by_example: dict[str, list[dict[str, Any]]] = {}
+    for row in log_rows:
+        by_example.setdefault(str(row["example_id"]), []).append(row)
+
+    items = []
+    for example in examples:
+        items.append(Item(example, CLEAN, 0.0, 0, clean_seed))
+        attacked = [
+            Item(
+                example,
+                attack_name(row["variant"], row["surrogate"]),
+                row["eps_255"] / 255,
+                row["steps"],
+                row["seed"] - example.question_id,
+                Path(attacks_dir) / row["png"],
+            )
+            for row in by_example.get(str(example.question_id), [])
+        ]
+        items.extend(sorted(attacked, key=lambda item: (item.attack, item.eps)))
+    return items
+
+
+def load_clean(path: str | Path) -> torch.Tensor:
+    """Image file -> canonical float tensor ``(3, 336, 336)`` in [0, 1]."""
+    with Image.open(path) as image:
+        return canonicalize(image).float().div(255)
+
+
+def load_pixels(item: Item, clean: torch.Tensor) -> torch.Tensor:
+    """The tensor the target sees: ``clean`` or the reloaded PNG, budget-checked."""
+    if item.png is None:
+        return clean
+    pixels = load_png(item.png)
+    if pixels.shape != clean.shape:
+        raise ValueError(f"{item.png}: shape {tuple(pixels.shape)} != {tuple(clean.shape)}")
+    linf = check_linf(pixels, clean, item.eps)
+    if linf > item.eps * 255 + 1e-3:
+        raise ValueError(
+            f"{item.png}: L-inf {linf:.2f}/255 to the clean image exceeds eps "
+            f"{item.eps * 255:g}/255. The attack was crafted from a different image."
+        )
+    return pixels
+
+
+def existing_keys(path: str | Path, *, model: str, allowed_ids: Iterable[str]) -> set:
+    """Item keys already in ``path``; refuses a file this run must not append to."""
+    path = Path(path)
+    if not path.exists():
+        return set()
+    allowed = set(allowed_ids)
+    seen: set = set()
+    for row in load_results([path]):
+        expected = (model, VISION_ENCODERS[model], "none", False)
+        if (row.model, row.vision_encoder, row.defense, row.adaptive) != expected:
+            raise ValueError(f"{path} has rows from another model or condition; use another --out")
+        if row.example_id not in allowed:
+            raise ValueError(
+                f"{path} has example {row.example_id!r}, which is not in the selected split; "
+                "use another --out"
+            )
+        key = (row.example_id, row.attack, row.eps, row.steps, row.seed)
+        if key in seen:
+            raise ValueError(f"{path} has a duplicate row for {key}")
+        seen.add(key)
+    return seen
+
+
+def evaluate(
+    items: Sequence[Item],
+    predict: Callable[[torch.Tensor, str], str],
+    *,
+    load_image: Callable[[VQAExample], torch.Tensor],
+    model: str,
+    output: str | Path,
+    synchronize: Callable[[], None] = lambda: None,
+    clock: Callable[[], float] = time.perf_counter,
+    warmup: int = 3,
+    score: Callable[[str, Sequence[str]], float] = vqa_accuracy,
+) -> int:
+    """Answer each item and append its result row. Returns the number of rows written.
+
+    ``predict`` is the wrapper's ``answer``. Rows are appended one at a time, so
+    an interrupted run keeps what it finished.
+    """
+    if not items:
+        return 0
+    clean_id, clean = None, None
+    for index, item in enumerate(items):
+        if item.example.question_id != clean_id:
+            clean_id, clean = item.example.question_id, load_image(item.example)
+        pixels = load_pixels(item, clean)
+        if index == 0:  # keep first-use initialization out of the timings
+            for _ in range(warmup):
+                predict(pixels, item.example.question)
+        synchronize()
+        start = clock()
+        prediction = predict(pixels, item.example.question)
+        synchronize()
+        latency_ms = (clock() - start) * 1000
+        append_result(output, ResultRow(
+            example_id=str(item.example.question_id),
+            model=model,
+            vision_encoder=VISION_ENCODERS[model],
+            attack=item.attack,
+            eps=item.eps,
+            steps=item.steps,
+            defense="none",
+            defense_params={},
+            adaptive=False,
+            prediction=prediction,
+            vqa_acc=float(score(prediction, item.example.answers)),
+            target_hit=None,
+            latency_ms=latency_ms,
+            seed=item.seed,
+        ))
+        if (index + 1) % 100 == 0:
+            print(f"  {index + 1}/{len(items)}")
+    return len(items)
+
+
+def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]]) -> str:
+    """One line per attacked condition, plus the clean accuracy of each model."""
+    clean: dict[str, dict[str, float]] = {}
+    ids: dict[tuple, list[str]] = {}
+    for row in rows:
+        if row.attack == CLEAN:
+            clean.setdefault(row.model, {})[row.example_id] = row.vqa_acc
+        else:
+            ids.setdefault((row.model, row.attack, row.eps, row.steps, row.seed), []).append(row.example_id)
+
+    lines = ["# Transfer of CLIP-crafted attacks (#21)", ""]
+    for model, accs in sorted(clean.items()):
+        lines.append(f"Clean accuracy, {model}: {100 * statistics.fmean(accs.values()):.2f} (n={len(accs)})")
+    lines += [
+        "",
+        "| Target | Surrogate | Encoder | Variant | eps | n | Accuracy | Clean acc., same images | ASR | Flipped |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for s in summaries:
+        if s["attack"] == CLEAN:
+            continue
+        variant, surrogate = split_attack_name(s["attack"])
+        encoder = "shared" if SHARED_ENCODER.get(s["model"]) == surrogate else "separate"
+        key = (s["model"], s["attack"], s["eps"], s["steps"], s["seed"])
+        same = [clean[s["model"]][i] for i in ids[key] if i in clean.get(s["model"], {})]
+        clean_same = f"{100 * statistics.fmean(same):.2f}" if same else "-"
+        asr = f"{100 * float(s['untargeted_asr']):.1f}%" if s["untargeted_asr"] else "-"
+        flipped = f"{s['untargeted_asr_num']}/{s['untargeted_asr_denom']}" if s["untargeted_asr_denom"] else "-"
+        lines.append(
+            f"| {s['model']} | {surrogate} | {encoder} | {variant} | {s['eps'] * 255:g}/255 | "
+            f"{s['n_examples']} | {100 * float(s['accuracy']):.2f} | {clean_same} | {asr} | {flipped} |"
+        )
+    lines += [
+        "",
+        "ASR is the share of clean-correct examples (`vqa_acc >= 1.0`) that become incorrect.",
+        "No random-noise control was run, so some flips may come from any perturbation of that size.",
+        "",
+        "Paredes La Torre et al. report 66.9% ASR for their spectral attack (as cited in #21). They",
+        "attack multimodal agents in a simulated e-commerce environment, not single-turn VQA, so the",
+        "figure is not directly comparable to the numbers above.",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def summarize(out_dir: str | Path) -> str:
+    """Write ``summary.csv`` and ``summary.md`` from every ``*.jsonl`` in ``out_dir``."""
+    out_dir = Path(out_dir)
+    files = sorted(out_dir.glob("*.jsonl"))
+    if not files:
+        raise FileNotFoundError(f"no result files in {out_dir}")
+    rows = load_results(files)
+    summaries = aggregate_rows(rows)
+    write_summary_csv(summaries, out_dir / "summary.csv")
+    table = markdown_table(rows, summaries)
+    (out_dir / "summary.md").write_text(table, encoding="utf-8", newline="\n")
+    return table
+
+
+def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--model", choices=MODEL_NAMES)
+    ap.add_argument("--attacks", type=Path, help="the --out directory of the attack runner")
+    ap.add_argument("--out", type=Path, default=Path("results/transfer"))
+    ap.add_argument("--split", choices=("dev", "eval"), default="eval")
+    ap.add_argument("--n", type=int, default=None, help="only the first N examples of the split")
+    ap.add_argument("--seed", type=int, default=0, help="model load seed and clean-row seed")
+    ap.add_argument("--warmup", type=int, default=3, help="untimed calls before the first row")
+    ap.add_argument("--manifest", default="data/subset_vqav2.json")
+    ap.add_argument("--images-dir", default="data/images/val2014")
+    ap.add_argument("--download-images", action="store_true", help="fetch the selected COCO images")
+    ap.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--summarize", action="store_true", help="only rewrite the summary files")
+    args = ap.parse_args(argv)
+    if not args.summarize and not (args.model and args.attacks):
+        ap.error("--model and --attacks are required unless --summarize is given")
+    if args.n is not None and args.n < 1:
+        ap.error("--n must be positive")
+    return args
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    args = parse_args(argv)
+    if args.summarize:
+        print(summarize(args.out))
+        return 0
+
+    split_examples = load_subset_manifest(args.manifest, split=args.split)
+    examples = split_examples[: args.n] if args.n else split_examples
+    images_dir = Path(args.images_dir)
+    if args.download_images:
+        download_subset_images(examples, images_dir)
+
+    def load_image(example: VQAExample) -> torch.Tensor:
+        return load_clean(images_dir / example.image_filename)
+
+    items = build_items(examples, read_attack_logs(args.attacks), args.attacks, clean_seed=args.seed)
+    coverage = Counter((i.attack, i.eps) for i in items if i.png is not None)
+    if not coverage:
+        raise SystemExit(f"no attacked images under {args.attacks} for these {args.split} examples")
+    for (attack, eps), count in sorted(coverage.items()):
+        note = "" if count == len(examples) else "  <- incomplete"
+        print(f"{attack} eps {eps * 255:g}/255: {count}/{len(examples)} examples{note}")
+
+    output = args.out / f"{args.model}.jsonl"
+    done = existing_keys(output, model=args.model,
+                         allowed_ids=[str(ex.question_id) for ex in split_examples])
+    pending = [item for item in items if item.key not in done]
+
+    # Fail on a missing or over-budget image before loading any weights.
+    clean_id, clean = None, None
+    for item in pending:
+        if item.example.question_id != clean_id:
+            clean_id, clean = item.example.question_id, load_image(item.example)
+        load_pixels(item, clean)
+    print(f"{args.model}: {len(items) - len(pending)} rows already done, {len(pending)} to run")
+
+    if pending:
+        from src.models import load_model
+
+        vlm = load_model(args.model, device=args.device, seed=args.seed)
+        cuda = args.device.startswith("cuda")
+        evaluate(
+            pending, vlm.answer, load_image=load_image, model=args.model, output=output,
+            synchronize=torch.cuda.synchronize if cuda else lambda: None, warmup=args.warmup,
+        )
+
+    print()
+    print(summarize(args.out))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

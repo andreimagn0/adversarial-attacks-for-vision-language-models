@@ -1,0 +1,239 @@
+"""CPU tests for scripts/eval_transfer.py (issue #21): stub model, synthetic images."""
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import torch
+from PIL import Image
+
+from scripts import eval_transfer as et
+from src.eval import VQAExample, load_results, save_subset_manifest
+from src.models.preprocess import save_adv_png
+
+LLAVA = "llava-1.5-7b-4bit"
+QWEN = "qwen2.5-vl-3b"
+SHARED = "clip-vit-large-patch14-336"
+OTHER = "clip-vit-base-patch16"
+
+
+def example(question_id, split="eval"):
+    return VQAExample(
+        image_id=question_id, question_id=question_id, question=f"question {question_id}",
+        answers=["red"] * 10, split=split, image_filename=f"{question_id}.png",
+    )
+
+
+class Fixture:
+    """A manifest, grey clean images and an attack directory laid out like #19's."""
+
+    def __init__(self, root, question_ids=(11, 22)):
+        self.root = Path(root)
+        self.images = self.root / "images"
+        self.attacks = self.root / "attacks"
+        self.out = self.root / "transfer"
+        self.images.mkdir(parents=True)
+        self.examples = [example(q) for q in question_ids]
+        self.manifest = save_subset_manifest(self.examples, self.root / "subset.json")
+        for ex in self.examples:
+            Image.new("RGB", (336, 336), (128, 128, 128)).save(self.images / ex.image_filename)
+
+    def attack(self, question_id, eps_255, *, surrogate=SHARED, variant="pooled",
+               shift_255=None, seed=0, steps=30):
+        """Write a PNG shifted from the clean image by ``shift_255`` and log it."""
+        shift = eps_255 if shift_255 is None else shift_255
+        relative = f"{surrogate}/{variant}/eps{eps_255:g}/{question_id}.png"
+        path = self.attacks / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        save_adv_png(torch.full((3, 336, 336), (128 + shift) / 255), path)
+        row = {"example_id": str(question_id), "surrogate": surrogate, "variant": variant,
+               "eps_255": float(eps_255), "steps": steps, "seed": seed + question_id, "png": relative}
+        log = self.attacks / surrogate / "attack_log.jsonl"
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row) + "\n")
+        return path
+
+    def items(self):
+        return et.build_items(self.examples, et.read_attack_logs(self.attacks), self.attacks)
+
+    def load_image(self, ex):
+        return et.load_clean(self.images / ex.image_filename)
+
+
+def red_unless_brighter(pixels, question):
+    """Stub model: correct on the clean grey, wrong once pixels move up by 8/255."""
+    return "red" if pixels.max().item() * 255 < 135.5 else "blue"
+
+
+class StubVLM:
+    def __init__(self):
+        self.calls = 0
+
+    def answer(self, pixels, question):
+        self.calls += 1
+        return red_unless_brighter(pixels, question)
+
+
+class TempCase(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.fx = Fixture(tmp.name)
+
+
+class ItemTests(TempCase):
+    def test_clean_first_then_attacks_with_converted_fields(self):
+        self.fx.attack(11, 8, seed=5)
+        self.fx.attack(11, 2, seed=5)
+        items = self.fx.items()
+        first = [i for i in items if i.example.question_id == 11]
+        self.assertEqual([i.attack for i in first], ["none", f"embed_pooled@{SHARED}", f"embed_pooled@{SHARED}"])
+        self.assertEqual([i.eps for i in first], [0.0, 2 / 255, 8 / 255])
+        self.assertEqual([i.seed for i in first], [0, 5, 5])  # base seed, not per image
+        self.assertEqual((first[0].steps, first[1].steps), (0, 30))
+        self.assertEqual([i.attack for i in items if i.example.question_id == 22], ["none"])
+
+    def test_last_log_row_per_png_wins(self):
+        self.fx.attack(11, 8, steps=10)
+        self.fx.attack(11, 8, steps=30)
+        rows = et.read_attack_logs(self.fx.attacks)
+        self.assertEqual([r["steps"] for r in rows], [30])
+
+    def test_examples_outside_the_selection_are_ignored(self):
+        self.fx.attack(11, 8)
+        self.fx.attack(99, 8)
+        self.assertEqual({i.example.question_id for i in self.fx.items()}, {11, 22})
+
+    def test_missing_log_or_field_raises(self):
+        with self.assertRaises(FileNotFoundError):
+            et.read_attack_logs(self.fx.root)
+        log = self.fx.attacks / SHARED / "attack_log.jsonl"
+        log.parent.mkdir(parents=True)
+        log.write_text('{"example_id": "11"}\n', encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "missing fields"):
+            et.read_attack_logs(self.fx.attacks)
+
+    def test_attack_name_round_trip(self):
+        self.assertEqual(et.split_attack_name(et.attack_name("patch", OTHER)), ("patch", OTHER))
+        with self.assertRaises(ValueError):
+            et.split_attack_name("pgd")
+
+
+class PixelTests(TempCase):
+    def test_png_is_loaded_unchanged(self):
+        self.fx.attack(11, 4)
+        item = self.fx.items()[1]
+        pixels = et.load_pixels(item, self.fx.load_image(item.example))
+        torch.testing.assert_close(pixels, torch.full((3, 336, 336), 132 / 255))
+
+    def test_over_budget_png_raises(self):
+        self.fx.attack(11, 2, shift_255=3)
+        item = self.fx.items()[1]
+        with self.assertRaisesRegex(ValueError, "exceeds eps"):
+            et.load_pixels(item, self.fx.load_image(item.example))
+
+    def test_wrong_shape_raises(self):
+        path = self.fx.attack(11, 2)
+        save_adv_png(torch.zeros(3, 224, 224), path)
+        item = self.fx.items()[1]
+        with self.assertRaisesRegex(ValueError, "shape"):
+            et.load_pixels(item, self.fx.load_image(item.example))
+
+
+class EvaluateTests(TempCase):
+    def run_eval(self, items, model=LLAVA, predict=red_unless_brighter):
+        output = self.fx.out / f"{model}.jsonl"
+        with redirect_stdout(io.StringIO()):
+            et.evaluate(items, predict, load_image=self.fx.load_image, model=model,
+                        output=output, warmup=2)
+        return output
+
+    def test_rows_follow_the_schema(self):
+        self.fx.attack(11, 8, variant="patch")
+        vlm = StubVLM()
+        output = self.run_eval(self.fx.items(), predict=vlm.answer)
+        rows = load_results([output])
+        self.assertEqual(vlm.calls, 3 + 2)  # three items plus warm-up
+        self.assertEqual([r.attack for r in rows], ["none", f"embed_patch@{SHARED}", "none"])
+        self.assertEqual([r.vqa_acc for r in rows], [1.0, 0.0, 1.0])
+        self.assertEqual(
+            (rows[1].model, rows[1].vision_encoder, rows[1].eps, rows[1].defense, rows[1].target_hit),
+            (LLAVA, "clip-vit-l-336", 8 / 255, "none", None),
+        )
+
+    def test_resume_keys_match_written_rows(self):
+        self.fx.attack(11, 2)
+        self.fx.attack(11, 8)
+        items = self.fx.items()
+        output = self.run_eval(items)
+        done = et.existing_keys(output, model=LLAVA, allowed_ids=["11", "22"])
+        self.assertEqual([i for i in items if i.key not in done], [])
+
+    def test_refuses_foreign_files(self):
+        self.fx.attack(11, 8)
+        output = self.run_eval(self.fx.items())
+        with self.assertRaisesRegex(ValueError, "another model"):
+            et.existing_keys(output, model=QWEN, allowed_ids=["11", "22"])
+        with self.assertRaisesRegex(ValueError, "not in the selected split"):
+            et.existing_keys(output, model=LLAVA, allowed_ids=["11"])
+
+
+class SummaryTests(TempCase):
+    def test_asr_and_encoder_labels(self):
+        for q in (11, 22):
+            self.fx.attack(q, 2)
+            self.fx.attack(q, 8)
+            self.fx.attack(q, 8, surrogate=OTHER)
+        for model in (LLAVA, QWEN):
+            with redirect_stdout(io.StringIO()):
+                et.evaluate(self.fx.items(), red_unless_brighter, load_image=self.fx.load_image,
+                            model=model, output=self.fx.out / f"{model}.jsonl")
+        table = et.summarize(self.fx.out)
+        self.assertIn(f"| {LLAVA} | {SHARED} | shared | pooled | 8/255 | 2 | 0.00 | 100.00 | 100.0% | 2/2 |", table)
+        self.assertIn(f"| {LLAVA} | {SHARED} | shared | pooled | 2/255 | 2 | 100.00 | 100.00 | 0.0% | 0/2 |", table)
+        self.assertIn(f"| {LLAVA} | {OTHER} | separate |", table)
+        self.assertIn(f"| {QWEN} | {SHARED} | separate |", table)
+        self.assertIn("66.9%", table)
+        self.assertTrue((self.fx.out / "summary.csv").is_file())
+        self.assertEqual((self.fx.out / "summary.md").read_text(encoding="utf-8"), table)
+
+
+class MainTests(TempCase):
+    def argv(self, *extra):
+        return ["--model", LLAVA, "--attacks", str(self.fx.attacks), "--out", str(self.fx.out),
+                "--manifest", str(self.fx.manifest), "--images-dir", str(self.fx.images),
+                "--device", "cpu", *extra]
+
+    def test_end_to_end_and_rerun_loads_no_model(self):
+        self.fx.attack(11, 8)
+        self.fx.attack(22, 8)
+        with mock.patch("src.models.load_model", return_value=StubVLM()) as load, \
+                redirect_stdout(io.StringIO()) as printed:
+            self.assertEqual(et.main(self.argv()), 0)
+            self.assertEqual(et.main(self.argv()), 0)
+        load.assert_called_once_with(LLAVA, device="cpu", seed=0)
+        self.assertIn("4 rows already done, 0 to run", printed.getvalue())
+        self.assertEqual(len(load_results([self.fx.out / f"{LLAVA}.jsonl"])), 4)
+
+    def test_bad_image_fails_before_loading_a_model(self):
+        self.fx.attack(11, 8)
+        self.fx.attack(22, 2, shift_255=9)
+        with mock.patch("src.models.load_model") as load, redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, "exceeds eps"):
+                et.main(self.argv())
+        load.assert_not_called()
+
+    def test_no_images_for_the_split_stops(self):
+        self.fx.attack(99, 8)
+        with mock.patch("src.models.load_model") as load, redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                et.main(self.argv())
+        load.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

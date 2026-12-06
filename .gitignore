@@ -41,3 +41,5 @@ hf_cache/
 !configs/.gitkeep
 !scripts/.gitkeep
 !notebooks/.gitkeep
+# Transfer-evaluation rows and summary are committed (#21)
+!results/transfer/
