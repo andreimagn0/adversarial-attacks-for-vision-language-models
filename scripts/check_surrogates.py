@@ -65,12 +65,16 @@ def main() -> None:
 
     names = [args.surrogate] if args.surrogate else list(REGISTRY)
     cuda = args.device.startswith("cuda")
+    if cuda:
+        # The memory statistics below need an initialized CUDA context and cover
+        # the current device (cuda:0 unless changed).
+        torch.cuda.init()
     for name in names:
         if cuda:
-            torch.cuda.reset_peak_memory_stats(args.device)
+            torch.cuda.reset_peak_memory_stats()
         check(name, args.device)
         if cuda:
-            peak = torch.cuda.max_memory_allocated(args.device) / 1024**3
+            peak = torch.cuda.max_memory_allocated() / 1024**3
             print(f"  peak GPU memory {peak:.2f} GB")
         # The surrogate went out of scope with check(); release it before the next.
         gc.collect()
