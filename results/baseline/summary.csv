@@ -1,0 +1,3 @@
+model,vision_encoder,attack,eps,steps,defense,defense_params,adaptive,seed,n_examples,accuracy,untargeted_asr,untargeted_asr_num,untargeted_asr_denom,baseline,correct_rule,targeted_asr,targeted_asr_num,targeted_asr_denom,median_latency_ms,mean_latency_ms
+llava-1.5-7b-4bit,clip-vit-l-336,none,0.0,0,none,{},False,0,200,0.738500,,,,,vqa_acc >= 1,,,,529.351263,553.645039
+qwen2.5-vl-3b,qwen2.5-vl,none,0.0,0,none,{},False,0,200,0.774000,,,,,vqa_acc >= 1,,,,209.045857,224.860707
