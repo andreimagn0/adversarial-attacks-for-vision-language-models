@@ -38,6 +38,8 @@ hf_cache/
 !data/.gitkeep
 !data/subset_vqav2.json
 !results/.gitkeep
+# Clean baseline rows and summary are committed (#11)
+!results/baseline/
 !configs/.gitkeep
 !scripts/.gitkeep
 !notebooks/.gitkeep
