@@ -2,8 +2,10 @@
 
 Most tests use tiny randomly initialized encoders built from config, so they run
 on CPU with no downloads. The final test loads the real
-``openai/clip-vit-base-patch16`` and is skipped when HF is offline. Classes that
-need ``transformers`` or ``open_clip`` skip when it is not installed.
+``openai/clip-vit-base-patch16`` (several hundred MB) and runs only with
+``RUN_DOWNLOAD_TESTS=1``; ``scripts/check_surrogates.py`` is the full real-weights
+check. Classes that need ``transformers`` or ``open_clip`` skip when it is not
+installed.
 """
 
 import importlib.util
@@ -266,11 +268,12 @@ class PreprocessTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_TRANSFORMERS, "needs transformers")
+@unittest.skipUnless(
+    os.environ.get("RUN_DOWNLOAD_TESTS") == "1",
+    "downloads real weights; set RUN_DOWNLOAD_TESTS=1 to run",
+)
 class DownloadGatedTest(unittest.TestCase):
     def test_real_clip_vit_base_patch16_embed(self):
-        offline = os.environ.get("HF_HUB_OFFLINE", "").lower() in ("1", "true", "yes")
-        if offline:
-            self.skipTest("HF_HUB_OFFLINE is set")
         try:
             s = load_surrogate("clip-vit-base-patch16", device="cpu")
         except OSError as error:
