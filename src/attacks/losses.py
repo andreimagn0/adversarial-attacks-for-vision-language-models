@@ -4,8 +4,9 @@ SIGN CONVENTION (#15-#17 depend on this): :func:`loss_fn` returns an attack
 **objective to MAXIMIZE** in both modes, and its gradient, so FGSM/BIM/PGD
 always *ascend* (``x + step * grad.sign()``):
 
-* ``"untargeted"``: ``+CE(answer tokens)``, where ``answer`` is the ground truth
-  (see :func:`most_common_answer`). Ascending pushes the model away from it.
+* ``"untargeted"``: ``+CE(answer tokens)``, where ``answer`` is the model's own
+  clean prediction, exactly as generated (see :func:`untargeted_label`).
+  Ascending pushes the model away from the answer it would actually give.
 * ``"targeted"``: ``-CE(answer tokens + <|im_end|>)``, where ``answer`` is the
   target string (see :data:`TARGET_STRING`). Ascending *minimizes* that CE.
 
@@ -16,6 +17,15 @@ is said and then the turn ends. Untargeted mode masks it: otherwise the
 objective could rise just by making the model keep talking after a correct
 answer.
 
+Why the clean prediction, not the human answer (PR #52 review point 1): the
+human label from :func:`most_common_answer` is normalized (lowercased, articles
+and punctuation dropped). If Qwen answers ``"Dog"``, the CE of ``"dog"`` scores
+different token ids, so ascending it can leave the real answer untouched. The
+clean prediction is the token sequence the model actually produces. Untargeted
+ASR only counts clean-correct examples, and for those the clean prediction is
+already a correct answer. ``scripts/check_untargeted_labels.py`` measures the
+gap between the two labels on the dev split.
+
 Gradient path: ``x`` -> :func:`src.models.preprocess.to_qwen_inputs` -> model.
 The processor is only called with a blank placeholder image to build token ids;
 its ``pixel_values`` are discarded. Nothing here loads weights.
@@ -25,7 +35,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from typing import Any, Dict, Sequence, Tuple
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 import torch
 from PIL import Image
@@ -67,6 +77,9 @@ def _normalize_answer(answer: str) -> str:
 def most_common_answer(human_answers: Sequence[str]) -> str:
     """Mode of the normalized human answers (VQAv2 gives 10 per question).
 
+    Not the untargeted label any more (see :func:`untargeted_label`); kept as its
+    fallback when the clean prediction is empty.
+
     Returns the **normalized** string; ties go to the answer that occurs first.
     Answers that normalize to the empty string are ignored.
 
@@ -80,6 +93,53 @@ def most_common_answer(human_answers: Sequence[str]) -> str:
         raise ValueError("human_answers contains no non-empty answer")
     # Counter keeps first-insertion order and most_common sorts stably.
     return Counter(normalized).most_common(1)[0][0]
+
+
+def untargeted_label(
+    vlm: Any,
+    image: Any,
+    question: str,
+    human_answers: Optional[Sequence[str]] = None,
+) -> str:
+    """The untargeted ``answer`` for :func:`loss_fn`: the model's clean prediction.
+
+    Runs ``vlm.answer(image, question)``, the same greedy decoding and prompt as
+    evaluation, and returns the text **raw** (only the wrapper's ``.strip()``):
+    no lowercasing or VQA normalization, so its tokens are the ones the model
+    generates. Call it once per example before the attack loop, not per step.
+
+    Args:
+        vlm: a loaded wrapper (``src.models.load_model("qwen2.5-vl-3b")``).
+            Pass ``vlm.model`` / ``vlm.processor`` to :func:`loss_fn`.
+        image: the exact clean image the attack starts from, e.g. the
+            ``(1,3,336,336)`` tensor in [0,1]. For an adaptive attack on a
+            defended pipeline, pass the *defended* clean image, so the label is
+            what the defended model answers.
+        question: the VQA question, without the answering instruction.
+        human_answers: optional VQA answers. If the clean prediction is empty,
+            :func:`most_common_answer` of these is returned instead.
+
+    The model is put in ``eval()`` for generation (the wrapper requires it) and
+    its previous mode is restored afterwards, even on error.
+
+    Raises ``ValueError`` if the prediction is empty and no usable
+    ``human_answers`` are given.
+    """
+    model = vlm.model
+    was_training = model.training
+    try:
+        model.eval()
+        prediction = vlm.answer(image, question).strip()
+    finally:
+        model.train(was_training)
+    if prediction:
+        return prediction
+    if human_answers is None:
+        raise ValueError(
+            "clean prediction is empty; pass human_answers to fall back to "
+            "most_common_answer"
+        )
+    return most_common_answer(human_answers)
 
 
 def _build_inputs(
@@ -168,8 +228,8 @@ def loss_fn(
         x: floating tensor ``(1,3,H,W)`` in [0,1] pixel space with
             ``requires_grad=True``; H and W multiples of 28.
         question: the VQA question, without the answering instruction.
-        answer: ground-truth answer (``"untargeted"``) or target string
-            (``"targeted"``).
+        answer: the model's raw clean prediction from :func:`untargeted_label`
+            (``"untargeted"``) or the target string (``"targeted"``).
         mode: ``"untargeted"`` or ``"targeted"``; see the module docstring.
 
     Returns:

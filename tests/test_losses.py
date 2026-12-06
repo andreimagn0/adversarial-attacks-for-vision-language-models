@@ -18,7 +18,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from src.attacks import TARGET_STRING, loss_fn, most_common_answer
+from src.attacks import TARGET_STRING, loss_fn, most_common_answer, untargeted_label
 from src.attacks.losses import _build_inputs
 from src.models.preprocess import to_qwen_inputs
 from src.models.qwen import EXPECTED_GRID_THW, QwenVL
@@ -175,6 +175,75 @@ class TestMostCommonAnswer(unittest.TestCase):
             most_common_answer(["", "."])
         with self.assertRaises(TypeError):
             most_common_answer("dog")
+
+
+class StubVLM:
+    """Wrapper stand-in: records the mode ``answer`` ran in, returns a fixed reply."""
+
+    def __init__(self, reply, fail=False):
+        self.model = StubModel()
+        self.reply = reply
+        self.fail = fail
+        self.calls = []
+
+    def answer(self, image, question):
+        self.calls.append((image, question, self.model.training))
+        if self.fail:
+            raise RuntimeError("boom")
+        return self.reply
+
+
+class TestUntargetedLabel(unittest.TestCase):
+    def test_returns_raw_clean_prediction(self):
+        # Casing and punctuation are kept: these are the tokens the model emits.
+        for reply in ("Dog", "Yes.", "a red bus", "2"):
+            with self.subTest(reply=reply):
+                vlm = StubVLM(reply)
+                image = _image().detach()
+                label = untargeted_label(vlm, image, "What is it?", ["dog"] * 10)
+                self.assertEqual(label, reply)
+                self.assertEqual(len(vlm.calls), 1)
+                self.assertIs(vlm.calls[0][0], image)
+                self.assertEqual(vlm.calls[0][1], "What is it?")
+
+    def test_strips_surrounding_whitespace(self):
+        self.assertEqual(untargeted_label(StubVLM("  Dog \n"), None, "q"), "Dog")
+
+    def test_empty_prediction_falls_back_to_human_answer(self):
+        answers = ["The Dog.", "dog", "cat"]
+        for reply in ("", "   "):
+            with self.subTest(reply=reply):
+                label = untargeted_label(StubVLM(reply), None, "q", answers)
+                self.assertEqual(label, most_common_answer(answers))
+                with self.assertRaisesRegex(ValueError, "empty"):
+                    untargeted_label(StubVLM(reply), None, "q")
+
+    def test_generates_in_eval_and_restores_mode(self):
+        for start in (False, True):
+            with self.subTest(start=start):
+                vlm = StubVLM("dog")
+                vlm.model.train(start)
+                untargeted_label(vlm, None, "q")
+                self.assertFalse(vlm.calls[0][2])
+                self.assertEqual(vlm.model.training, start)
+
+    def test_mode_restored_on_error(self):
+        vlm = StubVLM("dog", fail=True)
+        vlm.model.train(True)
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            untargeted_label(vlm, None, "q")
+        self.assertTrue(vlm.model.training)
+
+    def test_label_works_as_loss_answer(self):
+        vlm = StubVLM("Dog.")
+        label = untargeted_label(vlm, None, "What is it?")
+        loss, grad = loss_fn(
+            vlm.model, StubProcessor(), _image(), "What is it?", label, "untargeted"
+        )
+        self.assertGreater(loss, 0)
+        self.assertGreater(grad.abs().sum().item(), 0)
+        # The scored tokens are the raw prediction, not its normalized form.
+        self.assertEqual(int((vlm.model.seen["labels"] != -100).sum()), len("Dog."))
 
 
 class TestLabelMasking(unittest.TestCase):
