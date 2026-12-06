@@ -25,6 +25,11 @@ RESULT_FIELDS: tuple[str, ...] = (
     "seed",
 )
 
+# Optional fields: may be absent from a JSONL row (older runs) and default to None.
+# ``target`` is the attacker's target string for targeted attacks. The aggregator
+# uses it to exclude examples whose clean prediction already equals the target.
+OPTIONAL_RESULT_FIELDS: tuple[str, ...] = ("target",)
+
 
 def _require_non_empty_str(value: Any, field_name: str) -> str:
     if not isinstance(value, str) or not value.strip():
@@ -83,6 +88,7 @@ class ResultRow:
     target_hit: Optional[bool]
     latency_ms: float
     seed: int
+    target: Optional[str] = None
 
     def __post_init__(self) -> None:
         if isinstance(self.example_id, int) and not isinstance(self.example_id, bool):
@@ -118,6 +124,8 @@ class ResultRow:
             _require_finite_float(self.latency_ms, "latency_ms", min_value=0.0),
         )
         _require_int(self.seed, "seed")
+        if self.target is not None:
+            _require_non_empty_str(self.target, "target")
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize row to an ordered dictionary matching ``RESULT_FIELDS``."""
@@ -136,6 +144,7 @@ class ResultRow:
             "target_hit": self.target_hit,
             "latency_ms": self.latency_ms,
             "seed": self.seed,
+            "target": self.target,
         }
 
     def to_json(self) -> str:
@@ -165,6 +174,7 @@ class ResultRow:
             target_hit=data["target_hit"],
             latency_ms=data["latency_ms"],
             seed=data["seed"],
+            target=data.get("target"),
         )
 
     def defense_params_key(self) -> str:

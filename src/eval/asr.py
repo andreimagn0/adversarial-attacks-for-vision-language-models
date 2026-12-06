@@ -71,6 +71,11 @@ def compute_targeted_asr(
 ) -> tuple[Optional[float], Optional[int], Optional[int]]:
     """Compute targeted ASR from per-example ``target_hit`` flags.
 
+    ``None`` entries are left out of both numerator and denominator. Callers mark
+    examples that must not count this way: ``scripts/aggregate.py`` sets
+    ``None`` for examples whose clean prediction already equals the target, since
+    the attack cannot take credit for an answer the model already gave.
+
     Returns:
         (asr, num_hits, denom). Returns ``(None, None, None)`` when all entries
         are ``None`` (e.g. untargeted or clean runs).
