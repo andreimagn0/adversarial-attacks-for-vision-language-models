@@ -161,11 +161,20 @@ class TestMostCommonAnswer(unittest.TestCase):
     def test_numbers_and_punctuation(self):
         self.assertEqual(most_common_answer(["1,000"]), "1000")
         self.assertEqual(most_common_answer(["3.5."]), "3.5")
-        self.assertEqual(most_common_answer(["don't know"]), "dont know")
         self.assertEqual(most_common_answer(["black-and-white"]), "black and white")
 
-    def test_lone_article_is_kept(self):
-        self.assertEqual(most_common_answer(["A"]), "a")
+    def test_matches_scorer_normalization(self):
+        # Same normalizer as src.eval.vqa_metric: number words become digits and
+        # contractions are repaired, so the fallback label is graded consistently.
+        self.assertEqual(most_common_answer(["two", "2", "Two."]), "2")
+        self.assertEqual(most_common_answer(["dont know", "don't know"]), "don't know")
+        self.assertEqual(most_common_answer(["Yes.", "no"]), "yes")
+
+    def test_lone_article_is_dropped(self):
+        # The official script removes articles, so "A" normalizes to "".
+        self.assertEqual(most_common_answer(["A", "a", "dog"]), "dog")
+        with self.assertRaises(ValueError):
+            most_common_answer(["A"])
 
     def test_empty_answers(self):
         self.assertEqual(most_common_answer(["", "?", "tv"]), "tv")

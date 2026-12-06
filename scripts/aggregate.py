@@ -23,6 +23,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from src.eval import ConditionMetrics, ResultRow, load_results, summarize_condition
+from src.eval.vqa_metric import normalize_answer
 
 SUMMARY_COLUMNS: tuple[str, ...] = (
     "model",
@@ -44,6 +45,7 @@ SUMMARY_COLUMNS: tuple[str, ...] = (
     "targeted_asr",
     "targeted_asr_num",
     "targeted_asr_denom",
+    "targeted_excluded", # counts if clean prediction == target after VQA normalization
     "median_latency_ms",
     "mean_latency_ms",
 )
@@ -76,6 +78,7 @@ SEED_AVG_COLUMNS: tuple[str, ...] = (
     "n_examples",
     "baseline",
     "correct_rule",
+    "targeted_excluded",
     *(f"{m}_{stat}" for m in _AVERAGED_METRICS for stat in ("mean", "std")),
 )
 
@@ -120,9 +123,10 @@ def discover_jsonl_files(inputs: Sequence[str | Path]) -> list[Path]:
     return unique
 
 
-# (model, defense, defense_params_json, seed) -> {example_id: vqa_acc}
+# (model, defense, defense_params_json, seed) -> {example_id: clean ResultRow}
 BaselineKey = tuple[str, str, str, int]
-Baselines = dict[BaselineKey, dict[str, float]]
+CleanRun = dict[str, ResultRow]
+Baselines = dict[BaselineKey, CleanRun]
 
 # Values of the summary CSV "baseline" column.
 BASELINE_MATCHED = "matched_defense"
@@ -149,7 +153,7 @@ def _build_clean_baselines(
                 f"Ambiguous clean baselines for {model!r}, defense {defense!r} "
                 f"{defense_params_json}, seed {seed}"
             )
-        baselines[baseline_key] = {row.example_id: row.vqa_acc for row in rows}
+        baselines[baseline_key] = {row.example_id: row for row in rows}
 
     return baselines
 
@@ -160,19 +164,19 @@ def _find_baseline(
     defense: str,
     defense_params_json: Optional[str],
     seed: int,
-) -> Optional[dict[str, float]]:
+) -> Optional[CleanRun]:
     """Same-seed match first, else the only seed available for that clean run.
 
     ``defense_params_json=None`` matches any params for ``defense``.
     """
     candidates = {
-        key: acc
-        for key, acc in baselines.items()
+        key: run
+        for key, run in baselines.items()
         if key[0] == model
         and key[1] == defense
         and (defense_params_json is None or key[2] == defense_params_json)
     }
-    same_seed = [acc for key, acc in candidates.items() if key[3] == seed]
+    same_seed = [run for key, run in candidates.items() if key[3] == seed]
     if len(same_seed) == 1:
         return same_seed[0]
     if len(candidates) == 1:
@@ -187,8 +191,8 @@ def _lookup_clean_baseline(
     seed: int,
     baselines: Baselines,
     clean_defense: str,
-) -> tuple[Optional[dict[str, float]], str]:
-    """Return ``(clean acc map, baseline label)`` for an attack condition.
+) -> tuple[Optional[CleanRun], str]:
+    """Return ``(clean run, baseline label)`` for an attack condition.
 
     Untargeted ASR should only count flips caused by the attack, so an attack
     run under defense D is compared to the clean run under the same D (same
@@ -213,10 +217,52 @@ def _lookup_clean_baseline(
 
     warnings.warn(
         f"No clean baseline found for {model!r}, defense {defense!r} "
-        f"{defense_params_json}, seed {seed}; untargeted ASR left empty.",
+        f"{defense_params_json}, seed {seed}; untargeted ASR left empty and no "
+        "targeted ASR exclusions applied.",
         stacklevel=2,
     )
     return None, ""
+
+
+def _targeted_hits(
+    cond_rows: Sequence[ResultRow],
+    clean_run: Optional[CleanRun],
+) -> tuple[list[Optional[bool]], Optional[int]]:
+    """``target_hit`` per row, with already-on-target examples set to ``None``.
+
+    An example is excluded when its clean prediction (from ``clean_run``) equals
+    the row's ``target`` after VQA normalization: the model already gave the
+    target answer, so a hit is not caused by the attack. Returns ``(hits,
+    n_excluded)``; ``n_excluded`` is ``None`` when no row is targeted.
+    """
+    targeted = [r for r in cond_rows if r.target_hit is not None]
+    if not targeted:
+        return [r.target_hit for r in cond_rows], None
+
+    missing = sum(r.target is None for r in targeted)
+    if missing:
+        warnings.warn(
+            f"{missing} targeted row(s) have no 'target' field, so examples whose "
+            "clean prediction already equals the target cannot be excluded from "
+            "targeted ASR. Log the target string in each targeted row.",
+            stacklevel=3,
+        )
+
+    hits: list[Optional[bool]] = []
+    excluded = 0
+    for row in cond_rows:
+        hit = row.target_hit
+        clean = clean_run.get(row.example_id) if clean_run is not None else None
+        if (
+            hit is not None
+            and row.target is not None
+            and clean is not None
+            and normalize_answer(clean.prediction) == normalize_answer(row.target)
+        ):
+            hit = None
+            excluded += 1
+        hits.append(hit)
+    return hits, excluded
 
 
 def _fmt_float(value: Optional[float]) -> str:
@@ -268,10 +314,10 @@ def aggregate_rows(
         ) = key
         cond_rows = grouped[key]
         is_attack = attack != clean_attack
-        clean_acc_by_id: Optional[dict[str, float]] = None
+        clean_run: Optional[CleanRun] = None
         baseline = ""
         if is_attack:
-            clean_acc_by_id, baseline = _lookup_clean_baseline(
+            clean_run, baseline = _lookup_clean_baseline(
                 model,
                 defense,
                 defense_params_json,
@@ -279,12 +325,16 @@ def aggregate_rows(
                 baselines,
                 clean_defense=clean_defense,
             )
+        clean_acc_by_id = (
+            {eid: r.vqa_acc for eid, r in clean_run.items()} if clean_run is not None else None
+        )
         attack_acc_by_id = {r.example_id: r.vqa_acc for r in cond_rows}
+        target_hits, targeted_excluded = _targeted_hits(cond_rows, clean_run)
 
         metrics: ConditionMetrics = summarize_condition(
             vqa_accs=[r.vqa_acc for r in cond_rows],
             latencies_ms=[r.latency_ms for r in cond_rows],
-            target_hits=[r.target_hit for r in cond_rows],
+            target_hits=target_hits,
             is_attack=is_attack,
             attack_acc_by_id=attack_acc_by_id,
             clean_acc_by_id=clean_acc_by_id,
@@ -312,6 +362,7 @@ def aggregate_rows(
                 "targeted_asr": _fmt_float(metrics.targeted_asr),
                 "targeted_asr_num": _fmt_int(metrics.targeted_asr_num),
                 "targeted_asr_denom": _fmt_int(metrics.targeted_asr_denom),
+                "targeted_excluded": _fmt_int(targeted_excluded),
                 "median_latency_ms": _fmt_float(metrics.median_latency_ms),
                 "mean_latency_ms": _fmt_float(metrics.mean_latency_ms),
             }
@@ -331,7 +382,7 @@ def average_over_seeds(summaries: Sequence[dict[str, Any]]) -> list[dict[str, An
     Each metric gets a mean and a sample std (empty with fewer than two seeds).
     Seeds where a metric is empty (e.g. no targeted ASR) are skipped for that
     metric. Columns that should be constant across seeds (``n_examples``,
-    ``baseline``, ``correct_rule``) are ``;``-joined if they differ, so a
+    ``baseline``, ``correct_rule``, ``targeted_excluded``) are ``;``-joined if they differ, so a
     partial run or a fallback baseline on one seed stays visible.
     """
     grouped: dict[tuple[Any, ...], list[dict[str, Any]]] = defaultdict(list)
@@ -348,6 +399,7 @@ def average_over_seeds(summaries: Sequence[dict[str, Any]]) -> list[dict[str, An
         out["n_examples"] = _join_unique([r["n_examples"] for r in rows])
         out["baseline"] = _join_unique([r["baseline"] for r in rows])
         out["correct_rule"] = _join_unique([r["correct_rule"] for r in rows])
+        out["targeted_excluded"] = _join_unique([r["targeted_excluded"] for r in rows])
 
         for metric in _AVERAGED_METRICS:
             values = [float(r[metric]) for r in rows if r[metric] != ""]

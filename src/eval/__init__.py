@@ -18,10 +18,18 @@ from .dataset import (
     sample_vqav2_subset,
     save_subset_manifest,
 )
-from .logging import RESULT_FIELDS, ResultRow, append_result, load_results, write_results
+from .logging import (
+    OPTIONAL_RESULT_FIELDS,
+    RESULT_FIELDS,
+    ResultRow,
+    append_result,
+    load_results,
+    write_results,
+)
 
 __all__ = [
     "ConditionMetrics",
+    "OPTIONAL_RESULT_FIELDS",
     "RESULT_FIELDS",
     "ResultRow",
     "VQAExample",
