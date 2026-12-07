@@ -34,8 +34,9 @@ hf_cache/
 .idea/
 .DS_Store
 
-# Preserve shared empty directories
+# Preserve shared empty directories and committed subset manifest
 !data/.gitkeep
+!data/subset_vqav2.json
 !results/.gitkeep
 !configs/.gitkeep
 !scripts/.gitkeep
