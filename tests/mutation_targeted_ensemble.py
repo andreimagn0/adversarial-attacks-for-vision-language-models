@@ -35,7 +35,9 @@ def run_campaign(root, python, test_args, mutations, output, timeout=60):
             continue
         with tempfile.TemporaryDirectory(prefix="m2-mutant-") as tmp:
             checkout = Path(tmp) / "repo"
-            shutil.copytree(root, checkout, ignore=shutil.ignore_patterns(".git", ".venv", "__pycache__", ".pytest_cache", ".mypy_cache"))
+            for directory in ("src", "tests"):
+                shutil.copytree(root / directory, checkout / directory,
+                                ignore=shutil.ignore_patterns("__pycache__"))
             (checkout / mutation["file"]).write_text(altered)
             start = time.monotonic()
             try:

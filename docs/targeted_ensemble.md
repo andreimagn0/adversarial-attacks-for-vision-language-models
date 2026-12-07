@@ -22,7 +22,7 @@ from src.attacks.targeted_ensemble import (
     TargetedEnsembleAttack, image_targets, save_adversarial_png,
 )
 
-# #13 supplies these adapters: differentiable resize/normalize + pooled features.
+# #13 supplies the loaders and pooled features. Adapters can normalize with to_clip_inputs.
 encoders = {"clip_b16": encode_b16, "laion_l14": encode_laion_l14}
 targets = image_targets(encoders, target_image)
 # Alternative: {name: matching_text_encoder("a photo of a banana") for ...}.
@@ -41,11 +41,22 @@ short VQA answers (e.g. banana, bus, dog); exclude examples whose original answe
 already matches the target and use the shared normalization from #9/#10 when
 available. Increasing surrogate cosine does not establish targeted VQA success.
 
-#13's loaders and #19's attack integration are still open. The callable interface
+#13's loaders and #19's attack integration are still open.
+`src.models.preprocess.to_clip_inputs` already provides differentiable CLIP
+normalization with processor mean and standard deviation. The encoder adapter
+still owns resizing to its encoder's expected resolution and pooling features.
+The callable interface
 lets the core be tested independently; actual CLIP loading, GPU memory, VQA target
 answers and transfer to LLaVA remain integration gates. This change does not close
-#22. PNG saving clamps to representable values within the budget and rejects a
-budget with no uint8 representation. It returns exact saved pixels for evaluation.
+#22.
+
+For #24's runner, the targeted ensemble backend should use
+`save_adversarial_png` with the clean reference and configured epsilon. It clamps
+to representable levels within the budget, rejects a budget with no uint8
+representation, and returns the saved levels in the reference dtype. The shared
+`src.models.preprocess.save_adv_png` performs ordinary rounding and has no
+reference or budget input. The backend can use the shared `load_png` to read
+the saved image, then validate the decoded pixels against the clean reference.
 
 ## Validation
 
@@ -57,7 +68,7 @@ python -W error -m unittest discover -s tests -v
 python tests/mutation_targeted_ensemble.py --output /tmp/targeted-ensemble-mutations.json
 ```
 
-The 13 focused tests cover independently calculated ensemble updates, opposing
+The focused tests cover independently calculated ensemble updates, opposing
 surrogate gradients, target snapshots, batch preservation, projection at every
 step, and actual PNG reloads. The explicit mutation campaign changes source in
 disposable copies and records source hashes and individual outcomes. It checks

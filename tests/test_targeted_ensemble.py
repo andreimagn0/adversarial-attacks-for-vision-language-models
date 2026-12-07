@@ -175,6 +175,23 @@ class TargetedTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 save_adversarial_png(adv.expand(2,-1,-1,-1),clean,path,eps=.1)
 
+    def test_png_uses_valid_levels_near_off_grid_float64_bounds(self):
+        eps = 4 / 255
+        offset = 5e-6
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "bounded.png"
+            for reference_level, step, expected in [
+                (126 - offset, eps, 129),
+                (134 + offset, -eps, 131),
+            ]:
+                with self.subTest(reference_level=reference_level):
+                    reference = torch.full((1, 3, 1, 1), reference_level / 255, dtype=torch.float64)
+                    saved = save_adversarial_png(reference + step, reference, path, eps=eps)
+                    self.assertTrue(torch.equal((saved * 255).round(), torch.full_like(saved, expected)))
+                    self.assertLessEqual((saved - reference).abs().max().item(), eps)
+                    with Image.open(path) as png:
+                        self.assertEqual(png.getpixel((0, 0)), (expected,) * 3)
+
     def test_png_returns_decoded_pixels_when_quantization_changes_them(self):
         clean = torch.full((1, 3, 2, 3), .5)
         adversarial = clean + .004
