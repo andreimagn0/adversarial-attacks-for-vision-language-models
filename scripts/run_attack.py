@@ -206,9 +206,14 @@ def run_attack(
     return craft_seconds
 
 
-def summarize(out_dir: Path) -> None:
-    """Aggregate every JSONL file in ``out_dir``, write summary.csv and print it."""
-    summaries = aggregate_rows(load_results(discover_jsonl_files([out_dir])))
+def summarize(out_dir: Path, ids: Iterable[str]) -> None:
+    """Aggregate the rows in ``out_dir`` for examples ``ids``; write and print summary.csv.
+
+    With ``--n``, the folder may hold rows from a longer run; those are left out.
+    """
+    ids = set(ids)
+    rows = load_results(discover_jsonl_files([out_dir]))
+    summaries = aggregate_rows([row for row in rows if row.example_id in ids])
     write_summary_csv(summaries, out_dir / "summary.csv")
     print(f"\n{'attack':<16} {'eps':>7} {'n':>4} {'accuracy':>9} "
           f"{'untargeted ASR':>18} {'targeted ASR':>18}")
@@ -301,7 +306,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"\nMedian time to craft one image: {statistics.median(craft_seconds):.2f} s")
         print(f"Peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**3:.2f} GB")
 
-    summarize(out_dir)
+    summarize(out_dir, {str(ex.question_id) for ex in examples})
     return 0
 
 

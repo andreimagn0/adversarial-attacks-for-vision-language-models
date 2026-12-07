@@ -152,7 +152,7 @@ class RunAttackTests(unittest.TestCase):
         self.run_all(self.vlm())
         self.run_all(self.vlm(), mode="targeted")
         with contextlib.redirect_stdout(io.StringIO()) as printed:
-            script.summarize(self.out)
+            script.summarize(self.out, self.ids)
         self.assertTrue((self.out / "summary.csv").exists())
 
         lines = printed.getvalue().splitlines()
@@ -160,6 +160,12 @@ class RunAttackTests(unittest.TestCase):
         self.assertIn("1.0000", by_attack["none"])
         self.assertIn("1.000 (3/3)", by_attack["fgsm"])
         self.assertEqual(by_attack["fgsm_targeted"].count("1.000 (3/3)"), 2)
+
+        # With --n, rows saved by a longer run stay out of the summary.
+        with contextlib.redirect_stdout(io.StringIO()) as printed:
+            script.summarize(self.out, {"101"})
+        self.assertNotIn("3/3", printed.getvalue())
+        self.assertEqual(printed.getvalue().count("1.000 (1/1)"), 3)
 
 
 if __name__ == "__main__":
