@@ -159,7 +159,7 @@ class MeasurementTests(unittest.TestCase):
         def clock(): events.append("clock"); return next(times)
         rows = list(measure_clean_condition(iter([("a", 1, "q", ["2"]), ("b", 3, "r", ["4"])]), predict, score,
                     model="m", vision_encoder="v", seed=7, defense_name="blur", defense_params={"sigma": 1},
-                    defense=defense, synchronize=sync, warmup=2, clock=clock))
+                    defense=defense, synchronize=sync, warmup=2, repetitions=1, clock=clock))
         self.assertEqual([r["example_id"] for r in rows], ["a", "b"])
         self.assertEqual([r["prediction"] for r in rows], ["2", "4"])
         self.assertAlmostEqual(rows[0]["latency_ms"], 20)
@@ -176,6 +176,10 @@ class MeasurementTests(unittest.TestCase):
         samples = [(1, 1, "q", ["a"])]
         rows = list(measure_clean_condition(samples, lambda x, q: "a", lambda p, a: 1, **kwargs))
         self.assertEqual(rows[0]["defense"], "none")
+        for repetitions in (0, -1, True, 1.5, "5", None):
+            with self.subTest(repetitions=repetitions), self.assertRaisesRegex(ValueError, "repetitions"):
+                list(measure_clean_condition(samples, lambda x, q: "a", lambda p, a: 1,
+                                             repetitions=repetitions, **kwargs))
         for changes in [dict(warmup=0), dict(defense=lambda x: x), dict(defense_name="jpeg"), dict(defense_params={"x": 1})]:
             with self.assertRaises(ValueError): list(measure_clean_condition(samples, lambda x, q: "a", lambda p, a: 1, **(kwargs | changes)))
         with self.assertRaises(ValueError): list(measure_clean_condition([], lambda x,q: "a", lambda p,a: 1, **kwargs))
@@ -184,6 +188,40 @@ class MeasurementTests(unittest.TestCase):
         for bad_id in [True, None, ""]:
             with self.assertRaises(ValueError): list(measure_clean_condition([(bad_id, 1, "q", ["a"])], lambda x,q: "a", lambda p,a: 1, **kwargs))
         with self.assertRaises(ValueError): list(measure_clean_condition(samples, lambda x,q: None, lambda p,a: 1, **kwargs))
+
+
+    def test_default_repetitions_median_and_first_prediction(self):
+        events = []
+        predictions = iter(["warmup", "first", "second", "third", "fourth", "fifth"])
+        durations = [1, 100, 3, 2, 4]
+        ticks = iter(value for start, duration in zip(range(0, 1000, 200), durations)
+                     for value in (start, start + duration))
+
+        def predict(image, question):
+            events.append("predict")
+            return next(predictions)
+
+        def score(prediction, answers):
+            events.append("score")
+            self.assertEqual(prediction, "first")
+            self.assertEqual(answers, ["first"])
+            return .75
+
+        def clock():
+            events.append("clock")
+            return next(ticks)
+
+        rows = list(measure_clean_condition(
+            [("a", 1, "q", ["first"])], predict, score,
+            model="m", vision_encoder="v", seed=0,
+            defense_name="none", defense_params={}, warmup=1,
+            synchronize=lambda: events.append("sync"), clock=clock,
+        ))
+        self.assertEqual(rows[0]["latency_ms"], 3000)
+        self.assertEqual(rows[0]["prediction"], "first")
+        self.assertEqual(rows[0]["vqa_acc"], .75)
+        self.assertEqual(events, ["predict", "sync"] +
+                         ["sync", "clock", "predict", "sync", "clock"] * 5 + ["score"])
 
 
 class CLITests(unittest.TestCase):

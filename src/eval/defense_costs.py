@@ -136,7 +136,7 @@ def analyze_costs(rows, expected_settings, *, max_drop_pp=3.0, keep=2):
 
 def measure_clean_condition(samples, predict, score, *, model, vision_encoder,
                             defense_name, defense_params, seed, synchronize,
-                            defense=None, warmup=3, clock=perf_counter):
+                            defense=None, warmup=3, repetitions=5, clock=perf_counter):
     """Yield #10 rows for already canonical samples (id, image, question, answers).
 
     ``predict(image, question)`` uses the shared model's ``answer`` method;
@@ -144,10 +144,14 @@ def measure_clean_condition(samples, predict, score, *, model, vision_encoder,
     and inference are timed together, synchronized on both ends. Loading,
     image preparation, scoring, and warm-up are excluded. Supply a CUDA device
     synchronization callback for GPU work, or ``lambda: None`` on CPU. The
-    caller must construct seedable stochastic defenses and record that seed.
+    Each row reports the median of repetitions timed calls and scores the first
+    measured prediction. The caller must construct seedable stochastic defenses
+    and record the seed, repetition count, and RNG policy with run artifacts.
     """
     if type(warmup) is not int or warmup < 1:
         raise ValueError("warmup must be a positive integer")
+    if type(repetitions) is not int or repetitions < 1:
+        raise ValueError("repetitions must be a positive integer")
     _metadata(model, vision_encoder, seed)
     key = _setting(defense_name, defense_params)
     if (key == _setting("none", {})) != (defense is None) or (defense_name == "none" and defense_params):
@@ -172,15 +176,20 @@ def measure_clean_condition(samples, predict, score, *, model, vision_encoder,
     for sample in chain((first,), iterator):
         # CUDA launches asynchronously. Waiting on both sides charges the
         # defense and inference their actual work, without previous GPU work.
-        synchronize()
-        start = clock()
-        prediction = run(sample)
-        synchronize()
-        elapsed = _number((clock() - start) * 1000, "latency_ms", 0)
+        latencies = []
+        for repetition in range(repetitions):
+            synchronize()
+            start = clock()
+            measured_prediction = run(sample)
+            synchronize()
+            elapsed = _number((clock() - start) * 1000, "latency_ms", 0)
+            latencies.append(elapsed)
+            if repetition == 0:
+                prediction = measured_prediction
         # Score after stopping the timer: answer matching is evaluation overhead,
         # not latency that a user pays for the model and preprocessing defense.
         yield dict(example_id=_example_id(sample[0]), model=model, vision_encoder=vision_encoder,
                    attack="none", eps=0.0, steps=0, defense=defense_name,
                    defense_params=dict(defense_params), adaptive=False,
                    prediction=prediction, vqa_acc=_number(score(prediction, sample[3]), "vqa_acc", 0, 1),
-                   target_hit=None, latency_ms=elapsed, seed=seed)
+                   target_hit=None, latency_ms=median(latencies), seed=seed)

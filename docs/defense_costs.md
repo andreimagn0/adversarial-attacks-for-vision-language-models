@@ -48,11 +48,21 @@ for name, params, defense in [
 Baseline uses `attack="none"`, `eps=0`, `steps=0`, `adaptive=False`,
 `defense="none"`, and `defense_params={}`. Defense timing includes preprocessing,
 CPU/device transfers performed by the defense, and model inference. Three warm-up
-predictions per condition are excluded; both ends of each measured prediction
-are synchronized. Loading, canonical preparation, scoring, and file I/O are
-outside the timer. On CPU use `synchronize=lambda: None`. The caller controls
-stochastic-defense seeding; warm-up also consumes that generator. Reconstruct or
-reset generators consistently for reproducible runs and record the policy.
+predictions per condition are excluded. Each example then receives five measured
+defense-plus-inference calls, synchronized on both ends of every call.
+`latency_ms` stores their median. Set `repetitions` to any positive integer,
+including `1` for the previous single-call behavior. Use the same count for
+baseline and defended conditions.
+
+The first measured prediction supplies the row's prediction and accuracy.
+Score it once after all repetitions, outside timing. Loading, canonical
+preparation, scoring, and file I/O are outside the timer. On CPU use
+`synchronize=lambda: None`. Stochastic defenses and decoding consume RNG state
+during warmup and every repetition. Additional calls can change subsequent
+random draws. The caller controls seeding and resets. Record the seed, warmup,
+repetition count, RNG policy, and tested commit alongside measurement artifacts.
+Collect fresh baseline and defense rows under the same policy when comparing
+results. The JSONL row schema stays unchanged.
 
 Run every JPEG quality (50/75/90), blur sigma (0.5/1.0/1.5), and bit depth
 (3/4/5), plus the agreed random-resizing settings. Use an explicit
@@ -114,7 +124,7 @@ python -m unittest tests.test_defense_costs -v
 
 The optional developer command
 `python scripts/check_defense_cost_mutations.py --report /tmp/defense-cost-mutations.json`
-first requires a passing test baseline, then tests 26 explicit
+first requires a passing test baseline, then tests 29 explicit
 source changes in disposable copies. It challenges percentage-point units,
 paired latency, grid completeness, grouping, selection, synchronization, warm-up,
 scoring inputs, and report defaults. The optional report records each source hash,
