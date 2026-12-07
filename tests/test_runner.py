@@ -80,7 +80,8 @@ class TestRunner(unittest.TestCase):
         self.assertTrue(all(defense is None for _, defense, _ in self.backend.crafted))
         rows = self.rows()
         self.assertEqual(len(rows), 4)
-        self.assertEqual(len(rows[0]), 14)
+        self.assertEqual(len(rows[0]), 15)
+        self.assertTrue(all(row["target"] == "banana" for row in rows))
         self.assertEqual([r["defense"] for r in rows], ["none", "jpeg", "none", "jpeg"])
         self.assertTrue(all(r["latency_ms"] == 1000 for r in rows))
         self.assertTrue(all(r["seed"] == 42 and r["vqa_acc"] == 0.75 and r["target_hit"] is True for r in rows))
@@ -128,6 +129,66 @@ class TestRunner(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "lacks a newline"):
             self.execute()
         self.assertEqual(path.read_bytes(), final)
+
+    def test_carriage_return_inside_complete_corrupt_row_preserves_progress(self):
+        self.execute()
+        path = self.directory / "results.jsonl"
+        _, rest = path.read_bytes().split(b"\n", 1)
+        first = self.rows()[0]
+        first.pop("target", None)
+        corrupted = json.dumps(first).encode() + b"\n{broken\rcontent}\n" + rest
+        path.write_bytes(corrupted)
+        with self.assertRaises(json.JSONDecodeError):
+            self.execute()
+        self.assertEqual(path.read_bytes(), corrupted)
+
+    def test_carriage_return_whitespace_does_not_split_a_valid_record(self):
+        self.execute()
+        path = self.directory / "results.jsonl"
+        first, rest = path.read_bytes().split(b"\n", 1)
+        with_carriage_returns = first[:-1] + b"\r}\r\n" + rest
+        path.write_bytes(with_carriage_returns)
+        self.assertEqual(self.execute(), 0)
+        self.assertEqual(path.read_bytes(), with_carriage_returns)
+
+    def test_resume_backfills_targets_in_legacy_rows(self):
+        self.backend.fail_at = 2
+        with self.assertRaisesRegex(RuntimeError, "dead session"):
+            self.execute()
+        path = self.directory / "results.jsonl"
+        first, = self.rows()
+        first.pop("target", None)
+        path.write_bytes(json.dumps(first).encode() + b"\n{\"example_id\":")
+
+        self.backend.fail_at = None
+        self.assertEqual(self.execute(), 3)
+        self.assertEqual(len(self.backend.crafted), 2)
+        self.assertEqual(self.rows()[0], dict(first, target="banana"))
+        self.assertEqual([row["target"] for row in self.rows()], ["banana"] * 4)
+        self.assertEqual(self.execute(), 0)
+
+    def test_targeted_rows_exclude_already_on_target_clean_answers(self):
+        from scripts.aggregate import aggregate_rows
+        from src.eval.logging import load_results
+
+        self.execute()
+        clean = self.directory / "clean"
+        clean_config = self.config | {"attack": {"name": "none", "eps": 0, "steps": 0, "params": {}}}
+
+        class CleanBackend(Backend):
+            def predict(self, image, example, defense, seed):
+                return "A banana." if example["example_id"] == "question-a" else "apple"
+
+            def score(self, prediction, example):
+                return 1.0, None
+
+        self.assertEqual(run(clean_config, CleanBackend(), clean, warmup=0), 4)
+        paths = [self.directory / "results.jsonl", clean / "results.jsonl"]
+        summaries = [row for row in aggregate_rows(load_results(paths)) if row["attack"] == "pgd"]
+        self.assertEqual(len(summaries), 2)
+        for row in summaries:
+            self.assertEqual((row["targeted_asr_num"], row["targeted_asr_denom"]), ("1", "1"))
+            self.assertEqual(row["targeted_excluded"], "1")
 
     def test_partial_resume_rejects_numerically_equal_config_edits(self):
         self.backend.fail_at = 2
@@ -228,7 +289,9 @@ class TestRunner(unittest.TestCase):
         path = self.directory / "results.jsonl"
         original = path.read_text()
         row = self.rows()[0]
-        cases = [dict(row, seed=99), dict(row, vqa_acc=2), dict(row, target_hit=1), dict(row, latency_ms=-1), dict(row, example_id="unknown")]
+        cases = [dict(row, seed=99), dict(row, vqa_acc=2), dict(row, target_hit=1),
+                 dict(row, latency_ms=-1), dict(row, example_id="unknown"),
+                 dict(row, target="apple"), dict(row, target=1), dict(row, target=None)]
         for wrong in cases:
             with self.subTest(wrong=wrong):
                 path.write_text(json.dumps(wrong) + "\n")

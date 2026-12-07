@@ -54,11 +54,15 @@ Timing warms each condition, synchronizes before/after predict, and reports
 defense-plus-inference milliseconds. Seeds are derived from run seed and example
 ID, independent of resume; adapters must isolate all RNGs for both craft and
 predict. Warmups must not alter subsequent results. Output rows log the run seed
-and use exactly #10's 14 fields; clean runs use `attack: none`, baseline defense
-uses `defense: none` and empty params. This matches #23's paired cost analysis.
+and use #10's 14 required fields. For targeted runs, set `attack.params.target`
+to the target answer. The runner records it in `target` so aggregation can
+exclude examples whose clean answer already matches. When resuming older
+targeted runs, the runner fills missing targets from the verified manifest.
+Clean runs use `attack: none`. The baseline defense uses `defense: none` and
+empty params. This matches #23's paired cost analysis.
 
 Every completed row is flushed and fsynced. Resume skips completed
-`(example_id, defense name, defense params)` pairs. An unterminated last JSONL
+`(example_id, defense name, defense params)` pairs. Only LF ends a row. An unterminated last JSONL
 append with invalid JSON (including interrupted UTF-8) is truncated before resume;
 valid final JSON without a
 newline requires inspection and is never silently discarded. Malformed complete rows,
@@ -95,7 +99,7 @@ The optional mutation script runs outside normal test discovery:
 python scripts/check_runner_mutations.py --output /tmp/runner-mutations.json
 ```
 
-The script first requires passing runner tests, then tests 33 explicit source
+The script first requires passing runner tests, then tests 36 explicit source
 mutations in separate temporary copies. They cover resume identity, partial
 appends, saved-image validation/reuse, synchronization, seeds, per-row durability,
 schema checks and runtime multipliers. Its report records the source hash and

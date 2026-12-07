@@ -14,6 +14,11 @@ from pathlib import Path
 import time
 from typing import Protocol
 
+from .logging import OPTIONAL_RESULT_FIELDS, RESULT_FIELDS
+
+_REQUIRED_FIELDS = frozenset(RESULT_FIELDS)
+_ALLOWED_FIELDS = _REQUIRED_FIELDS.union(OPTIONAL_RESULT_FIELDS)
+
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -53,6 +58,9 @@ def validate_config(config):
         raise ValueError("invalid attack eps, steps or params")
     if attack["name"] == "none" and (attack["eps"] != 0 or attack["steps"] != 0 or config["adaptive"] or attack["params"]):
         raise ValueError("clean attack requires eps=steps=0, params={} and adaptive=false")
+    target = attack["params"].get("target")
+    if target is not None and (not isinstance(target, str) or not target.strip()):
+        raise ValueError("attack target must be a nonempty string or null")
     defenses = config["defenses"]
     if not isinstance(defenses, list) or not defenses:
         raise ValueError("defenses must be a nonempty list")
@@ -88,15 +96,18 @@ class Backend(Protocol):
     def score(self, prediction, example): ...
 
 
-def _atomic_json(path, value):
-    # Publish a whole manifest at once so an interrupted write cannot look like
-    # a completed run identity or a completed image checksum.
+def _atomic_write(path, payload):
     temporary = path.with_suffix(path.suffix + ".tmp")
-    with temporary.open("w") as handle:
-        handle.write(canonical(value) + "\n")
+    with temporary.open("wb") as handle:
+        handle.write(payload)
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(temporary, path)
+
+
+def _atomic_json(path, value):
+    # An interrupted write must leave the previous manifest or checksum intact.
+    _atomic_write(path, (canonical(value) + "\n").encode())
 
 
 @contextmanager
@@ -113,49 +124,65 @@ def _single_writer(directory):
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def _read_progress(path, config, examples):
+def _read_progress(path, config, examples, target):
     """Recover only an unterminated final append; validate every complete row."""
     if not path.exists():
         return set()
     data = path.read_bytes()
-    lines = data.splitlines(keepends=True)
+    # JSONL records end at LF. A CR anywhere else must never trigger truncation.
+    *lines, tail = data.split(b"\n")
     done = set()
-    offset = 0
+    backfilled = False
     ids = {e["example_id"] for e in examples}
     defenses = {canonical(d) for d in config["defenses"]}
-    for line in lines:
-        if not line.endswith(b"\n"):
-            # A killed append can split either JSON syntax or a UTF-8 character.
-            # Only that unfinished tail is recoverable; complete rows stay strict.
-            try:
-                json.loads(line)
-            except (json.JSONDecodeError, UnicodeDecodeError):
-                pass
-            else:
-                # Do not discard a complete (possibly foreign) result silently.
-                raise ValueError("complete final JSON row lacks a newline; inspect before resuming")
-            with path.open("r+b") as handle:
-                handle.truncate(offset)
-                handle.flush()
-                os.fsync(handle.fileno())
-            break
+    expected = {
+        "model": config["model"],
+        "vision_encoder": config["vision_encoder"],
+        "attack": config["attack"]["name"],
+        "eps": config["attack"]["eps"],
+        "steps": config["attack"]["steps"],
+        "adaptive": config["adaptive"],
+        "seed": config["seed"],
+    }
+    for index, line in enumerate(lines):
         row = json.loads(line)
         _validate_result(row)
         condition = canonical({"name": row["defense"], "params": row["defense_params"]})
-        expected = {"model": config["model"], "vision_encoder": config["vision_encoder"], "attack": config["attack"]["name"], "eps": config["attack"]["eps"], "steps": config["attack"]["steps"], "adaptive": config["adaptive"], "seed": config["seed"]}
         if any(row.get(k) != v for k, v in expected.items()) or row["example_id"] not in ids or condition not in defenses:
             raise ValueError("existing row belongs to a different run")
+        if "target" in row and row["target"] != target:
+            raise ValueError("existing row target does not match the run")
+        if target is not None and "target" not in row:
+            # The caller has already matched the config to the saved manifest.
+            row["target"] = target
+            lines[index] = canonical(row).encode()
+            backfilled = True
         key = (row["example_id"], condition)
         if key in done:
             raise ValueError("duplicate result row")
         done.add(key)
-        offset += len(line)
+    if tail:
+        # A killed append can split either JSON syntax or a UTF-8 character.
+        try:
+            json.loads(tail)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            pass
+        else:
+            raise ValueError("complete final JSON row lacks a newline; inspect before resuming")
+    if backfilled:
+        # Replace progress only after validating every complete row and the tail.
+        _atomic_write(path, b"\n".join(lines) + b"\n")
+    elif tail:
+        with path.open("r+b") as handle:
+            handle.truncate(len(data) - len(tail))
+            handle.flush()
+            os.fsync(handle.fileno())
     return done
 
 
 def _validate_result(row):
-    fields = {"example_id", "model", "vision_encoder", "attack", "eps", "steps", "defense", "defense_params", "adaptive", "prediction", "vqa_acc", "target_hit", "latency_ms", "seed"}
-    if not isinstance(row, dict) or set(row) != fields or not isinstance(row["prediction"], str):
+    if (not isinstance(row, dict) or not _REQUIRED_FIELDS <= row.keys() <= _ALLOWED_FIELDS
+            or not isinstance(row["prediction"], str)):
         raise ValueError("invalid result schema or prediction")
     for name in ("example_id", "model", "attack", "defense"):
         if not isinstance(row[name], str) or not row[name].strip():
@@ -171,6 +198,9 @@ def _validate_result(row):
         raise ValueError("invalid score or target_hit")
     if row["attack"] == "none" and row["target_hit"] is not None:
         raise ValueError("clean results require target_hit=None")
+    target = row.get("target")
+    if target is not None and (row["attack"] == "none" or not isinstance(target, str) or not target.strip()):
+        raise ValueError("invalid result target")
     _number(row["latency_ms"], "latency_ms")
 
 
@@ -182,6 +212,7 @@ def run(config, backend: Backend, directory, *, clock=time.perf_counter, warmup=
     once by the caller, not once per condition. Backend handles RNG isolation.
     """
     validate_config(config)
+    target = config["attack"]["params"].get("target")
     if type(warmup) is not int or warmup < 0:
         raise ValueError("warmup must be a nonnegative integer")
     examples = backend.examples(config)
@@ -209,7 +240,7 @@ def run(config, backend: Backend, directory, *, clock=time.perf_counter, warmup=
             raise ValueError("results exist without a run identity")
         else:
             _atomic_json(manifest, identity)
-        done = _read_progress(results, config, examples)
+        done = _read_progress(results, config, examples, target)
         cache = directory / "images"
         cache.mkdir(exist_ok=True)
         count = 0
@@ -276,6 +307,8 @@ def run(config, backend: Backend, directory, *, clock=time.perf_counter, warmup=
                     "latency_ms": latency_ms,
                     "seed": config["seed"],
                 }
+                if target is not None:
+                    row["target"] = target
                 _validate_result(row)
                 with results.open("a") as handle:
                     # Persist each completed example before marking it done:
