@@ -67,6 +67,9 @@ def main() -> None:
     cuda = args.device.startswith("cuda")
     for name in names:
         if cuda:
+            # The device's caching allocator only exists after CUDA's first use there;
+            # resetting its stats earlier raises "Invalid device argument".
+            torch.zeros(1, device=args.device)
             torch.cuda.reset_peak_memory_stats(args.device)
         check(name, args.device)
         if cuda:

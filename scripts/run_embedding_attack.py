@@ -271,6 +271,9 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     cuda = args.device.startswith("cuda")
     if cuda:
+        # The device's caching allocator only exists after CUDA's first use there;
+        # resetting its stats earlier raises "Invalid device argument".
+        torch.zeros(1, device=args.device)
         torch.cuda.reset_peak_memory_stats(args.device)
     surrogate = load_surrogate(args.surrogate, device=args.device)
     encode = surrogate.embed if args.variant == "pooled" else surrogate.patch_features
