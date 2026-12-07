@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from typing import Any
 
-import numpy as np
 import torch
 from PIL import Image
 from torch import Tensor
+
+from .preprocess import canonicalize
 
 SIDE = 336
 INSTRUCTION = "Answer the question using a single word or phrase."
@@ -28,34 +29,25 @@ def question_text(question: str) -> str:
 
 
 def canonical_image(image: Image.Image) -> Image.Image:
-    """Shortest-side bicubic resize to 336, then center crop to 336x336.
+    """Canonical 336x336 RGB PIL image: :func:`src.models.preprocess.canonicalize` as PIL.
 
-    Interim stand-in for the canonical 336x336 image from #12. Images that are
-    already 336x336 are returned unchanged (RGB-converted).
+    Shortest-side bicubic resize to 336 (long side truncated), then center crop.
+    Images that are already 336x336 are returned unresampled (RGB-converted).
     """
-    image = image.convert("RGB")
-    width, height = image.size
-    if (width, height) == (SIDE, SIDE):
-        return image
-    new_w = SIDE if width <= height else SIDE * width // height
-    new_h = SIDE if height <= width else SIDE * height // width
-    image = image.resize((new_w, new_h), Image.BICUBIC)
-    left = (new_w - SIDE) // 2
-    top = (new_h - SIDE) // 2
-    return image.crop((left, top, left + SIDE, top + SIDE))
+    return Image.fromarray(canonicalize(image, SIDE).permute(1, 2, 0).numpy(), mode="RGB")
 
 
 def prepare_image(image: ImageInput) -> Tensor:
     """Return a CPU float32 tensor (3, 336, 336) in [0, 1].
 
-    PIL images of any size are canonicalized with :func:`canonical_image`.
+    PIL images of any size are canonicalized with
+    :func:`src.models.preprocess.canonicalize`, the same pixels attacks start from.
     Tensors must already be 336x336 floats in [0, 1], shaped (3, 336, 336) or
     (1, 3, 336, 336) so a single-image batch from ``src.defenses`` can go in
     directly. Tensor values are used as-is: no 8-bit round trip.
     """
     if isinstance(image, Image.Image):
-        pixels = np.asarray(canonical_image(image), dtype=np.uint8)
-        return torch.from_numpy(pixels.copy()).permute(2, 0, 1).float().div_(255)
+        return canonicalize(image, SIDE).float().div_(255)
 
     if not isinstance(image, Tensor):
         raise TypeError("image must be a PIL.Image.Image or a torch.Tensor")
