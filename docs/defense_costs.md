@@ -3,7 +3,8 @@
 This workflow supports #23. The measurement run and committed defense settings
 are still outstanding. Current main provides random resizing/padding (#7),
 the model wrapper (#8), the VQA scorer (#9), and the result writer (#10).
-Run each model separately on the same fixed evaluation IDs. Use the
+Run each model separately on the same fixed development IDs for setting selection.
+Reserve the fixed evaluation IDs for final measurements after settings are frozen. Use the
 same decoding, prompt, precision, image preparation, metric, and seed for baseline
 and defended conditions. Calculate paired measurements for each model, encoder,
 and seed. Use those measurements to select settings across seeds.
