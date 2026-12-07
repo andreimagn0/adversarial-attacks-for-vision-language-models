@@ -144,6 +144,37 @@ class PixelTests(TempCase):
             et.load_pixels(item, self.fx.load_image(item.example))
 
 
+class NoiseTests(TempCase):
+    def test_noise_is_eps_sized_seeded_and_png_exact(self):
+        clean = torch.full((3, 336, 336), 128 / 255)
+        noisy = et.noise_pixels(clean, 4 / 255, seed=7)
+        self.assertEqual(sorted((noisy * 255).round().unique().tolist()), [124.0, 132.0])
+        self.assertAlmostEqual((noisy > clean).float().mean().item(), 0.5, delta=0.01)
+        self.assertTrue(torch.equal(noisy, et.noise_pixels(clean, 4 / 255, seed=7)))
+        self.assertFalse(torch.equal(noisy, et.noise_pixels(clean, 4 / 255, seed=8)))
+        path = self.fx.root / "noisy.png"
+        save_adv_png(noisy, path)
+        self.assertTrue(torch.equal(et.load_png(path), noisy))
+
+    def test_noise_is_clipped_to_the_pixel_range(self):
+        for level in (0.0, 1.0):
+            noisy = et.noise_pixels(torch.full((3, 8, 8), level), 8 / 255, seed=0)
+            self.assertGreaterEqual(noisy.min().item(), 0.0)
+            self.assertLessEqual(noisy.max().item(), 1.0)
+
+    def test_one_item_per_logged_eps_for_every_example(self):
+        self.fx.attack(11, 8)
+        self.fx.attack(11, 2)
+        rows = et.read_attack_logs(self.fx.attacks)
+        plain = et.build_items(self.fx.examples, rows, self.fx.attacks)
+        self.assertNotIn(et.NOISE, [i.attack for i in plain])
+        items = et.build_items(self.fx.examples, iter(rows), self.fx.attacks,
+                               clean_seed=3, noise_control=True)
+        noise = [(i.example.question_id, i.eps, i.steps, i.seed) for i in items if i.attack == et.NOISE]
+        self.assertEqual(noise, [(q, e / 255, 0, 3) for q in (11, 22) for e in (2, 8)])
+        self.assertEqual(len(items), len(plain) + 4)
+
+
 class EvaluateTests(TempCase):
     def run_eval(self, items, model=LLAVA, predict=red_unless_brighter):
         output = self.fx.out / f"{model}.jsonl"
@@ -198,8 +229,24 @@ class SummaryTests(TempCase):
         self.assertIn(f"| {LLAVA} | {OTHER} | separate |", table)
         self.assertIn(f"| {QWEN} | {SHARED} | separate |", table)
         self.assertIn("66.9%", table)
+        self.assertIn(f"No random-noise control for {LLAVA}, {QWEN}", table)
         self.assertTrue((self.fx.out / "summary.csv").is_file())
         self.assertEqual((self.fx.out / "summary.md").read_text(encoding="utf-8"), table)
+
+
+class NoiseSummaryTests(TempCase):
+    def test_noise_rows_are_listed_and_the_footnote_names_the_gap(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8)
+        rows = et.read_attack_logs(self.fx.attacks)
+        for model, noise in ((LLAVA, True), (QWEN, False)):
+            items = et.build_items(self.fx.examples, rows, self.fx.attacks, noise_control=noise)
+            et.evaluate(items, red_unless_brighter, load_image=self.fx.load_image,
+                        model=model, output=self.fx.out / f"{model}.jsonl")
+        table = et.summarize(self.fx.out)
+        self.assertIn(f"| {LLAVA} | random noise | - | - | 8/255 | 2 | 0.00 | 100.00 | 100.0% | 2/2 |", table)
+        self.assertIn("`random noise` rows", table)
+        self.assertIn(f"No random-noise control for {QWEN},", table)
 
 
 class MainTests(TempCase):
@@ -218,6 +265,17 @@ class MainTests(TempCase):
         load.assert_called_once_with(LLAVA, device="cpu", seed=0)
         self.assertIn("4 rows already done, 0 to run", printed.getvalue())
         self.assertEqual(len(load_results([self.fx.out / f"{LLAVA}.jsonl"])), 4)
+
+    def test_noise_control_can_be_added_to_a_finished_run(self):
+        self.fx.attack(11, 8)
+        self.fx.attack(22, 8)
+        with mock.patch("src.models.load_model", return_value=StubVLM()), \
+                redirect_stdout(io.StringIO()) as printed:
+            et.main(self.argv())
+            et.main(self.argv("--noise-control"))
+        self.assertIn("4 rows already done, 2 to run", printed.getvalue())
+        attacks = [r.attack for r in load_results([self.fx.out / f"{LLAVA}.jsonl"])]
+        self.assertEqual(attacks.count(et.NOISE), 2)
 
     def test_bad_image_fails_before_loading_a_model(self):
         self.fx.attack(11, 8)

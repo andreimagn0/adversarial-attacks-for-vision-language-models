@@ -22,12 +22,19 @@ The clean rows are produced here, on the same GPU as the attacked rows, so that
 ASR does not mix hardware. Before any model is loaded, every PNG is checked
 against its eps budget around the canonical 336x336 clean image.
 
-Re-running skips rows already in the output file. Dev and eval runs need
-different ``--out`` directories.
+``--noise-control`` also evaluates each clean image plus random noise, at every
+eps found in the logs (``attack="random_noise"``). Each channel of each pixel
+moves by +eps or -eps at random, then is clipped to [0, 255]: the same L-inf
+budget as the attacks, chosen without any model. The noise is a function of
+``--seed + question_id``, so no images are saved.
+
+Re-running skips rows already in the output file, so the noise rows can be
+added to a finished run. Dev and eval runs need different ``--out`` directories.
 
 Usage (from the repo root, on a GPU session):
     uv run python -m scripts.eval_transfer --model llava-1.5-7b-4bit --attacks results/embedding_attack
     uv run python -m scripts.eval_transfer --model qwen2.5-vl-3b --attacks results/embedding_attack
+    uv run python -m scripts.eval_transfer --model qwen2.5-vl-3b --attacks results/embedding_attack --noise-control
     uv run python -m scripts.eval_transfer --summarize
 """
 
@@ -68,12 +75,13 @@ VISION_ENCODERS = {
 SHARED_ENCODER = {"llava-1.5-7b-4bit": "clip-vit-large-patch14-336"}
 
 CLEAN = "none"
+NOISE = "random_noise"
 LOG_FIELDS = ("example_id", "surrogate", "variant", "eps_255", "steps", "seed", "png")
 
 
 @dataclass(frozen=True)
 class Item:
-    """One image to evaluate: a clean example (``png is None``) or an attacked PNG."""
+    """One image to evaluate: clean, random noise (``attack == NOISE``) or an attacked PNG."""
 
     example: VQAExample
     attack: str
@@ -123,11 +131,15 @@ def build_items(
     attacks_dir: str | Path,
     *,
     clean_seed: int = 0,
+    noise_control: bool = False,
 ) -> list[Item]:
-    """Per example: the clean image, then its attacked images in a fixed order.
+    """Per example: the clean image, its attacked images, then any noise controls.
 
-    Log rows for examples outside ``examples`` are ignored.
+    Log rows for examples outside ``examples`` are ignored. With
+    ``noise_control``, every example gets one noise item per eps in the logs.
     """
+    log_rows = list(log_rows)
+    noise_eps = sorted({row["eps_255"] / 255 for row in log_rows}) if noise_control else []
     by_example: dict[str, list[dict[str, Any]]] = {}
     for row in log_rows:
         by_example.setdefault(str(row["example_id"]), []).append(row)
@@ -147,6 +159,7 @@ def build_items(
             for row in by_example.get(str(example.question_id), [])
         ]
         items.extend(sorted(attacked, key=lambda item: (item.attack, item.eps)))
+        items.extend(Item(example, NOISE, eps, 0, clean_seed) for eps in noise_eps)
     return items
 
 
@@ -156,8 +169,21 @@ def load_clean(path: str | Path) -> torch.Tensor:
         return canonicalize(image).float().div(255)
 
 
+def noise_pixels(clean: torch.Tensor, eps: float, seed: int) -> torch.Tensor:
+    """``clean`` with every value moved up or down by eps at random, on the 8-bit grid.
+
+    Values equal those of a saved and reloaded PNG, like the attacked images.
+    """
+    step = int(eps * 255 + 1e-4)  # whole 8-bit levels inside the budget
+    generator = torch.Generator().manual_seed(seed)
+    signs = torch.randint(0, 2, clean.shape, generator=generator) * 2 - 1
+    return ((clean * 255).round() + step * signs).clamp(0, 255).div(255)
+
+
 def load_pixels(item: Item, clean: torch.Tensor) -> torch.Tensor:
-    """The tensor the target sees: ``clean`` or the reloaded PNG, budget-checked."""
+    """The tensor the target sees: ``clean``, a noise control or the reloaded PNG."""
+    if item.attack == NOISE:
+        return noise_pixels(clean, item.eps, item.seed + item.example.question_id)
     if item.png is None:
         return clean
     pixels = load_png(item.png)
@@ -249,7 +275,7 @@ def evaluate(
 
 
 def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]]) -> str:
-    """One line per attacked condition, plus the clean accuracy of each model."""
+    """One line per attacked or noise condition, plus the clean accuracy of each model."""
     clean: dict[str, dict[str, float]] = {}
     ids: dict[tuple, list[str]] = {}
     for row in rows:
@@ -269,8 +295,11 @@ def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]
     for s in summaries:
         if s["attack"] == CLEAN:
             continue
-        variant, surrogate = split_attack_name(s["attack"])
-        encoder = "shared" if SHARED_ENCODER.get(s["model"]) == surrogate else "separate"
+        if s["attack"] == NOISE:
+            variant, surrogate, encoder = "-", "random noise", "-"
+        else:
+            variant, surrogate = split_attack_name(s["attack"])
+            encoder = "shared" if SHARED_ENCODER.get(s["model"]) == surrogate else "separate"
         key = (s["model"], s["attack"], s["eps"], s["steps"], s["seed"])
         same = [clean[s["model"]][i] for i in ids[key] if i in clean.get(s["model"], {})]
         clean_same = f"{100 * statistics.fmean(same):.2f}" if same else "-"
@@ -280,10 +309,16 @@ def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]
             f"| {s['model']} | {surrogate} | {encoder} | {variant} | {s['eps'] * 255:g}/255 | "
             f"{s['n_examples']} | {100 * float(s['accuracy']):.2f} | {clean_same} | {asr} | {flipped} |"
         )
+    lines += ["", "ASR is the share of clean-correct examples (`vqa_acc >= 1.0`) that become incorrect."]
+    controlled = {s["model"] for s in summaries if s["attack"] == NOISE}
+    uncontrolled = sorted({s["model"] for s in summaries if s["attack"] not in (CLEAN, NOISE)} - controlled)
+    if controlled:
+        lines.append("`random noise` rows move every pixel value by +/-eps at random, using no model. An")
+        lines.append("attack has an effect of its own only where it does more damage than these.")
+    if uncontrolled:
+        lines.append(f"No random-noise control for {', '.join(uncontrolled)}, so some flips there may come")
+        lines.append("from any perturbation of that size.")
     lines += [
-        "",
-        "ASR is the share of clean-correct examples (`vqa_acc >= 1.0`) that become incorrect.",
-        "No random-noise control was run, so some flips may come from any perturbation of that size.",
         "",
         "Paredes La Torre et al. report 66.9% ASR for their spectral attack (as cited in #21). They",
         "attack multimodal agents in a simulated e-commerce environment, not single-turn VQA, so the",
@@ -319,6 +354,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap.add_argument("--images-dir", default="data/images/val2014")
     ap.add_argument("--download-images", action="store_true", help="fetch the selected COCO images")
     ap.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--noise-control", action="store_true",
+                    help="also evaluate random +/-eps noise at each eps in the logs")
     ap.add_argument("--summarize", action="store_true", help="only rewrite the summary files")
     args = ap.parse_args(argv)
     if not args.summarize and not (args.model and args.attacks):
@@ -343,7 +380,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     def load_image(example: VQAExample) -> torch.Tensor:
         return load_clean(images_dir / example.image_filename)
 
-    items = build_items(examples, read_attack_logs(args.attacks), args.attacks, clean_seed=args.seed)
+    items = build_items(examples, read_attack_logs(args.attacks), args.attacks,
+                        clean_seed=args.seed, noise_control=args.noise_control)
     coverage = Counter((i.attack, i.eps) for i in items if i.png is not None)
     if not coverage:
         raise SystemExit(f"no attacked images under {args.attacks} for these {args.split} examples")
