@@ -40,14 +40,15 @@ class CostTests(unittest.TestCase):
         self.assertAlmostEqual(q50["accuracy"], .47)
         self.assertAlmostEqual(q50["accuracy_drop_pp"], 3)
         self.assertEqual(q50["added_latency_ms"], 10)
+        self.assertEqual(q50["added_latency_iqr_ms"], 40)
         self.assertEqual(q50["latency_ms"], 30)
         self.assertEqual([r["eligible"] for r in report], [True, True, False])
-        self.assertEqual(selected[0]["settings"], [{"quality": 50}, {"quality": 75}])
+        self.assertEqual(selected[0]["settings"], [{"quality": 75}, {"quality": 50}])
         self.assertEqual([r["selected"] for r in report], [True, True, False])
 
     def test_keep_one_and_no_eligible_setting(self):
         _, picked = analyze_costs(fixture(), SETTINGS, keep=1)
-        self.assertEqual(picked[0]["settings"], [{"quality": 50}])
+        self.assertEqual(picked[0]["settings"], [{"quality": 75}])
         report, picked = analyze_costs(fixture(), SETTINGS, max_drop_pp=0)
         self.assertEqual(picked[0]["settings"], [])
         self.assertFalse(any(r["selected"] for r in report))
@@ -60,7 +61,27 @@ class CostTests(unittest.TestCase):
                 row[field] = value
             report, picked = analyze_costs(original + rows, SETTINGS)
             self.assertEqual(len(report), 6)
-            self.assertEqual(len(picked), 2)
+            self.assertEqual(len(picked), 1 if field == "seed" else 2)
+
+    def test_setting_must_pass_on_every_seed(self):
+        second_seed = fixture()
+        for row in second_seed:
+            row["seed"] = 1
+            if row["defense_params"] == {"quality": 50} and row["example_id"] == "0":
+                row["vqa_acc"] = .90
+        report, picked = analyze_costs(fixture() + second_seed, SETTINGS)
+        self.assertEqual(picked, [
+            {"model": "qwen", "vision_encoder": "vit", "defense": "jpeg",
+             "settings": [{"quality": 75}]},
+        ])
+        self.assertEqual([(r["seed"], r["eligible"], r["selected"]) for r in report
+                          if r["defense_params"] == {"quality": 50}],
+                         [(0, True, False), (1, False, False)])
+
+    def test_missing_whole_setting_reports_incomplete_grid(self):
+        rows = [r for r in fixture() if r["defense_params"] != {"quality": 90}]
+        with self.assertRaisesRegex(ValueError, "missing baseline or expected setting"):
+            analyze_costs(rows, SETTINGS)
 
     def test_reject_incomplete_duplicate_mismatched_and_dirty_results(self):
         bad_cases = [[], fixture()[1:], fixture()[:-1], fixture() + [fixture()[0]]]
@@ -91,12 +112,9 @@ class CostTests(unittest.TestCase):
         for row in rows: row["example_id"] = int(row["example_id"])
         self.assertEqual(len(analyze_costs(rows, SETTINGS)[0]), 3)
 
-    def test_selects_each_defense_and_breaks_latency_ties_by_accuracy(self):
+    def test_selects_each_defense_by_accuracy_regardless_of_latency(self):
         rows = fixture()
-        # Give JPEG 75 the same added latency as JPEG 50; its smaller loss wins.
-        for row in rows:
-            if row["defense_params"] == {"quality": 75}:
-                row["latency_ms"] = [20, 60, 30][int(row["example_id"])]
+        # JPEG 75 takes longer than JPEG 50, but has a smaller accuracy loss.
         blur = [{**row, "defense": "blur", "defense_params": {"sigma": 1.0},
                  "vqa_acc": 1.0, "latency_ms": row["latency_ms"] + 2}
                 for row in fixture() if row["defense"] == "none"]
@@ -179,7 +197,7 @@ class CLITests(unittest.TestCase):
             args = [sys.executable, str(script), str(results), "--settings", str(settings), "--output-dir", str(output)]
             subprocess.run(args, check=True, capture_output=True)
             selected = json.loads((output / "selected_defense_settings.json").read_text())
-            self.assertEqual(selected["groups"][0]["settings"], [{"quality": 50}, {"quality": 75}])
+            self.assertEqual(selected["groups"][0]["settings"], [{"quality": 75}, {"quality": 50}])
             self.assertEqual((selected["max_drop_pp"], selected["keep"]), (3.0, 2))
             self.assertIn("3.000", (output / "defense_costs.md").read_text())
             self.assertIn("47.00%", (output / "defense_costs.md").read_text())
@@ -193,6 +211,12 @@ class CLITests(unittest.TestCase):
             failed = subprocess.run(args, capture_output=True, text=True)
             self.assertEqual(failed.returncode, 2)
             self.assertIn("rows.jsonl:1", failed.stderr)
+            row = fixture()[0]
+            del row["attack"]
+            results.write_text("\n" + json.dumps(row))
+            failed = subprocess.run(args, capture_output=True, text=True)
+            self.assertEqual(failed.returncode, 2)
+            self.assertIn("rows.jsonl:2: missing required fields: attack", failed.stderr)
 
 
 if __name__ == "__main__": unittest.main()

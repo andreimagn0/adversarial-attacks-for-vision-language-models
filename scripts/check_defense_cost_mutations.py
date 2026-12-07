@@ -22,16 +22,16 @@ MUTATIONS = [
     ("accuracy percentage units", CORE, "drop = (base_acc - accuracy) * 100", "drop = (base_acc - accuracy)"),
     ("accuracy loss direction", CORE, "drop = (base_acc - accuracy) * 100", "drop = (accuracy - base_acc) * 100"),
     ("inclusive loss budget", CORE, "round(drop, 10) <= max_drop_pp", "round(drop, 10) < max_drop_pp"),
-    ("paired latency estimator", CORE, "median(samples[i][1] - baseline[i][1] for i in ids)", "median(samples[i][1] for i in ids) - median(baseline[i][1] for i in ids)"),
+    ("paired latency estimator", CORE, "median(added_latencies)", "median(samples[i][1] for i in ids) - median(baseline[i][1] for i in ids)"),
     ("soft baseline average", CORE, "base_acc = mean(baseline[i][0] for i in ids)", "base_acc = max(baseline[i][0] for i in ids)"),
     ("all-example defended average", CORE, "accuracy = mean(samples[i][0] for i in ids)", "accuracy = max(samples[i][0] for i in ids)"),
     ("expected grid completeness", CORE, "if set(conditions) != allowed:", "if False:"),
     ("paired IDs", CORE, "if set(samples) != set(baseline):", "if False:"),
     ("duplicate protection", CORE, "if example_id in groups[group][key]:", "if False:"),
-    ("eligible candidates only", CORE, "if eligible:\n                candidates", "if True:\n                candidates"),
-    ("selection limit", CORE, ")))[:keep]", ")))") ,
-    ("latency ranking", CORE, 'r["added_latency_ms"], r["accuracy_drop_pp"]', '-r["added_latency_ms"], r["accuracy_drop_pp"]'),
-    ("accuracy ranking tie", CORE, 'r["added_latency_ms"], r["accuracy_drop_pp"]', 'r["added_latency_ms"], -r["accuracy_drop_pp"]'),
+    ("require all seeds to meet budget", CORE, 'if all(r["eligible"] for r in measurements):', 'if any(r["eligible"] for r in measurements):'),
+    ("selection limit", CORE, "chosen = sorted(ranked)[:keep]", "chosen = sorted(ranked)"),
+    ("accuracy ranking direction", CORE, "ranked.append((worst_drop, params))", "ranked.append((-worst_drop, params))"),
+    ("omit latency spread", CORE, "added_latency_iqr_ms=q3 - q1", "added_latency_iqr_ms=0"),
     ("parameter canonicalization", CORE, 'json.dumps(params, sort_keys=True, separators=(",", ":"), allow_nan=False)', 'json.dumps(params, sort_keys=False, separators=(",", ":"), allow_nan=False)'),
     ("seed group separation", CORE, 'group = (row["model"], row["vision_encoder"], row["seed"])', 'group = (row["model"], row["vision_encoder"], 0)'),
     ("encoder group separation", CORE, 'group = (row["model"], row["vision_encoder"], row["seed"])', 'group = (row["model"], "", row["seed"])'),
@@ -46,16 +46,6 @@ MUTATIONS = [
     ("CLI keep default", CLI, 'choices=(1, 2), default=2', 'choices=(1, 2), default=1'),
     ("Markdown accuracy units", CLI, "100 * row['accuracy']", "row['accuracy']"),
 ]
-
-# Executed, surviving mutation reviewed against the public rejection contract.
-# Later checks reject an absent setting through unequal IDs; an absent baseline
-# produces StatisticsError (a ValueError). The upfront guard improves diagnostics
-# but removing it cannot make an incomplete grid produce a report.
-EQUIVALENT = {
-    "expected grid completeness": "Redundant guard: later pairing/empty-baseline checks still reject every incomplete grid with ValueError.",
-}
-EQUIVALENT_SOURCE_SHA256 = "850721b948983725b9ab3297e253467c6b87ad03ef69f5787013d747bdfee50c"
-
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -94,23 +84,18 @@ def main():
                 if "Failed to import test module" in log or "Ran 0 tests" in log:
                     status = "invalid"
                 item.update(status=status, returncode=run.returncode, log=log)
-                if (status == "survived" and name in EQUIVALENT
-                        and item["source_sha256"] == EQUIVALENT_SOURCE_SHA256):
-                    item["equivalence_review"] = EQUIVALENT[name]
             except subprocess.TimeoutExpired:
                 item.update(status="timeout")
         results.append(item)
     counts = {s: sum(r["status"] == s for r in results)
               for s in ("killed", "survived", "invalid", "timeout")}
-    counts["equivalent_survivors"] = sum("equivalence_review" in r for r in results)
     report = dict(scope="Explicit #23 semantic mutations only; not a whole-project mutation score.",
                   command=command, baseline=baseline.stdout + baseline.stderr,
                   counts=counts, mutations=results)
     if args.report:
         args.report.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(counts, sort_keys=True))
-    return int(counts["survived"] > counts["equivalent_survivors"]
-               or counts["invalid"] > 0 or counts["timeout"] > 0)
+    return int(counts["survived"] > 0 or counts["invalid"] > 0 or counts["timeout"] > 0)
 
 
 if __name__ == "__main__":

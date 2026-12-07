@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from itertools import chain
 import json
 import math
-from statistics import mean, median
+from statistics import mean, median, quantiles
 from time import perf_counter
 
 
@@ -39,10 +40,10 @@ def _metadata(model, vision_encoder, seed):
 def analyze_costs(rows, expected_settings, *, max_drop_pp=3.0, keep=2):
     """Compare exact paired example sets per model/encoder/seed.
 
-    All expected settings must be present for every baseline group. Choose up to
-    ``keep`` settings per defense by median paired added latency, then accuracy
-    drop and canonical parameters. Empty selections are explicit, never a
-    fallback to a setting that exceeds the accuracy budget.
+    All expected settings must be present for every baseline group. A setting
+    must meet the accuracy budget on every reported seed. Choose up to ``keep``
+    settings per model/encoder/defense by lowest worst-seed accuracy drop,
+    with canonical parameters as the final tie-break.
     """
     max_drop_pp = _number(max_drop_pp, "max_drop_pp", 0, 100)
     if type(keep) is not int or keep not in (1, 2):
@@ -79,7 +80,7 @@ def analyze_costs(rows, expected_settings, *, max_drop_pp=3.0, keep=2):
     if not groups:
         raise ValueError("no clean results")
     report = []
-    selections = []
+    by_setting = defaultdict(list)
     for (model, encoder, seed), conditions in sorted(groups.items()):
         if set(conditions) != allowed:
             raise ValueError(f"missing baseline or expected setting for {model}/{encoder}/{seed}")
@@ -89,7 +90,6 @@ def analyze_costs(rows, expected_settings, *, max_drop_pp=3.0, keep=2):
         # Filtering to baseline-correct examples would answer an ASR question.
         base_acc = mean(baseline[i][0] for i in ids)
         base_latency = median(baseline[i][1] for i in ids)
-        candidates = defaultdict(list)
         for key in sorted(expected):
             samples = conditions[key]
             # Exact pairing prevents a missing or easier subset from making a
@@ -103,26 +103,34 @@ def analyze_costs(rows, expected_settings, *, max_drop_pp=3.0, keep=2):
             eligible = round(drop, 10) <= max_drop_pp
             # Subtract times for the same example before taking the median:
             # different questions can have very different inference costs.
+            added_latencies = [samples[i][1] - baseline[i][1] for i in ids]
+            q1, _, q3 = quantiles(added_latencies, method="inclusive") if len(ids) > 1 else (0, 0, 0)
             item = dict(model=model, vision_encoder=encoder, seed=seed,
                         defense=key[0], defense_params=json.loads(key[1]),
                         n=len(ids), baseline_accuracy=base_acc, accuracy=accuracy,
                         accuracy_drop_pp=drop, baseline_latency_ms=base_latency,
                         latency_ms=median(samples[i][1] for i in ids),
-                        added_latency_ms=median(samples[i][1] - baseline[i][1] for i in ids),
+                        added_latency_ms=median(added_latencies),
+                        added_latency_iqr_ms=q3 - q1,
                         eligible=eligible, selected=False)
             report.append(item)
-            # Leave the selection empty when no setting meets the accuracy
-            # budget; silently picking the least bad one would break that budget.
-            if eligible:
-                candidates[key[0]].append(item)
-        for name in sorted({k[0] for k in expected}):
-            chosen = sorted(candidates[name], key=lambda r: (
-                r["added_latency_ms"], r["accuracy_drop_pp"],
-                json.dumps(r["defense_params"], sort_keys=True)))[:keep]
-            for item in chosen:
+            by_setting[model, encoder, key[0], key[1]].append(item)
+
+    candidates = defaultdict(list)
+    for (model, encoder, name, params), measurements in by_setting.items():
+        ranked = candidates[model, encoder, name]
+        if all(r["eligible"] for r in measurements):
+            worst_drop = max(round(r["accuracy_drop_pp"], 10) for r in measurements)
+            ranked.append((worst_drop, params))
+
+    selections = []
+    for (model, encoder, name), ranked in sorted(candidates.items()):
+        chosen = sorted(ranked)[:keep]
+        for _, params in chosen:
+            for item in by_setting[model, encoder, name, params]:
                 item["selected"] = True
-            selections.append(dict(model=model, vision_encoder=encoder, seed=seed,
-                                   defense=name, settings=[r["defense_params"] for r in chosen]))
+        selections.append(dict(model=model, vision_encoder=encoder, defense=name,
+                               settings=[json.loads(params) for _, params in chosen]))
     return report, selections
 
 
@@ -161,7 +169,6 @@ def measure_clean_condition(samples, predict, score, *, model, vision_encoder,
     for _ in range(warmup):
         run(first)
     synchronize()
-    from itertools import chain
     for sample in chain((first,), iterator):
         # CUDA launches asynchronously. Waiting on both sides charges the
         # defense and inference their actual work, without previous GPU work.

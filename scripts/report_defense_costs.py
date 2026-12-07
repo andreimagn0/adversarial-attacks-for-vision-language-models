@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.eval.defense_costs import analyze_costs
+from src.eval.logging import RESULT_FIELDS
 
 
 def main(argv=None):
@@ -24,7 +25,13 @@ def main(argv=None):
             for number, line in enumerate(path.read_text().splitlines(), 1):
                 if line.strip():
                     try:
-                        rows.append(json.loads(line))
+                        row = json.loads(line)
+                        if not isinstance(row, dict):
+                            raise ValueError("expected a JSON object")
+                        missing = [field for field in RESULT_FIELDS if field not in row]
+                        if missing:
+                            raise ValueError(f"missing required fields: {', '.join(missing)}")
+                        rows.append(row)
                     except ValueError as exc:
                         raise ValueError(f"{path}:{number}: {exc}") from exc
         report, selected = analyze_costs(rows, json.loads(args.settings.read_text()),
@@ -41,15 +48,16 @@ def main(argv=None):
     (args.output_dir / "selected_defense_settings.json").write_text(json.dumps({
         "max_drop_pp": args.max_drop_pp, "keep": args.keep, "groups": selected,
     }, indent=2) + "\n")
-    lines = ["| Model / encoder / seed | Defense | Parameters | N | Clean accuracy | Drop (pp) | Added latency (ms) | Selected |",
-             "| --- | --- | --- | ---: | ---: | ---: | ---: | --- |"]
+    lines = ["| Model / encoder / seed | Defense | Parameters | N | Clean accuracy | Drop (pp) | Added latency (ms) | Added latency IQR (ms) | Selected |",
+             "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | --- |"]
     escape = lambda value: str(value).replace("|", "\\|").replace("\n", " ")
     for row in report:
         lines.append("| " + " | ".join(map(escape, (
             f"{row['model']} / {row['vision_encoder']} / {row['seed']}", row["defense"],
             json.dumps(row["defense_params"], sort_keys=True), row["n"],
             f"{100 * row['accuracy']:.2f}%", f"{row['accuracy_drop_pp']:.3f}",
-            f"{row['added_latency_ms']:.3f}", "yes" if row["selected"] else "no"))) + " |")
+            f"{row['added_latency_ms']:.3f}", f"{row['added_latency_iqr_ms']:.3f}",
+            "yes" if row["selected"] else "no"))) + " |")
     (args.output_dir / "defense_costs.md").write_text("\n".join(lines) + "\n")
     print(f"Wrote {len(report)} paired setting comparisons to {args.output_dir}")
 
