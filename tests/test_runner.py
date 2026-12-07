@@ -129,6 +129,28 @@ class TestRunner(unittest.TestCase):
             self.execute()
         self.assertEqual(path.read_bytes(), final)
 
+    def test_partial_resume_rejects_numerically_equal_config_edits(self):
+        self.backend.fail_at = 2
+        with self.assertRaisesRegex(RuntimeError, "dead session"):
+            self.execute()
+        self.assertEqual(len(self.rows()), 1)
+        results = self.directory / "results.jsonl"
+        progress = results.read_bytes()
+        images = self.directory / "images"
+        artifacts = sorted(images.iterdir())
+
+        self.backend.fail_at = None
+        self.config["defenses"][1]["params"]["quality"] = 75.0
+        with self.assertRaisesRegex(ValueError, "run identity changed"):
+            self.execute()
+
+        self.assertEqual(results.read_bytes(), progress)
+        self.assertEqual(sorted(images.iterdir()), artifacts)
+        self.assertEqual(len(self.backend.crafted), 1)
+
+        self.config["defenses"][1]["params"]["quality"] = 75
+        self.assertEqual(self.execute(), 3)
+
     def test_real_png_is_reloaded_before_inference(self):
         from PIL import Image
 

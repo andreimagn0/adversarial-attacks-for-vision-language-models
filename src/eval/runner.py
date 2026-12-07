@@ -24,7 +24,8 @@ def digest(value):
 
 
 def _number(value, name, minimum=0):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < minimum:
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value < minimum):
         raise ValueError(f"{name} must be finite and >= {minimum}")
 
 
@@ -56,7 +57,9 @@ def validate_config(config):
     if not isinstance(defenses, list) or not defenses:
         raise ValueError("defenses must be a nonempty list")
     for defense in defenses:
-        if not isinstance(defense, dict) or set(defense) != {"name", "params"} or not isinstance(defense["name"], str) or not defense["name"] or not isinstance(defense["params"], dict):
+        if (not isinstance(defense, dict) or set(defense) != {"name", "params"}
+                or not isinstance(defense["name"], str) or not defense["name"]
+                or not isinstance(defense["params"], dict)):
             raise ValueError("each defense needs name and params")
         if defense["name"] == "none" and defense["params"]:
             raise ValueError("no-defense params must be empty")
@@ -199,7 +202,8 @@ def run(config, backend: Backend, directory, *, clock=time.perf_counter, warmup=
         manifest = directory / "run.json"
         results = directory / "results.jsonl"
         if manifest.exists():
-            if json.loads(manifest.read_text()) != identity:
+            # Use the same serialization as artifact keys, where 75 and 75.0 differ.
+            if canonical(json.loads(manifest.read_text())) != canonical(identity):
                 raise ValueError("run identity changed; use a new output directory")
         elif results.exists():
             raise ValueError("results exist without a run identity")
@@ -256,7 +260,22 @@ def run(config, backend: Backend, directory, *, clock=time.perf_counter, warmup=
                 backend.synchronize()
                 latency_ms = (clock() - start) * 1000
                 score, hit = backend.score(prediction, example)
-                row = {"example_id": example["example_id"], "model": config["model"], "vision_encoder": config["vision_encoder"], "attack": config["attack"]["name"], "eps": config["attack"]["eps"], "steps": config["attack"]["steps"], "defense": defense["name"], "defense_params": defense["params"], "adaptive": config["adaptive"], "prediction": prediction, "vqa_acc": score, "target_hit": hit, "latency_ms": latency_ms, "seed": config["seed"]}
+                row = {
+                    "example_id": example["example_id"],
+                    "model": config["model"],
+                    "vision_encoder": config["vision_encoder"],
+                    "attack": config["attack"]["name"],
+                    "eps": config["attack"]["eps"],
+                    "steps": config["attack"]["steps"],
+                    "defense": defense["name"],
+                    "defense_params": defense["params"],
+                    "adaptive": config["adaptive"],
+                    "prediction": prediction,
+                    "vqa_acc": score,
+                    "target_hit": hit,
+                    "latency_ms": latency_ms,
+                    "seed": config["seed"],
+                }
                 _validate_result(row)
                 with results.open("a") as handle:
                     # Persist each completed example before marking it done:

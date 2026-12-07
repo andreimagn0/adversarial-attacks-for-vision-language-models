@@ -13,7 +13,8 @@ import tempfile
 MUTATIONS = [
     ("accept nonfinite measurements", "not math.isfinite(value)", "False"),
     ("accept boolean run seed", 'type(config["seed"]) is not int or config["seed"] < 0', 'config["seed"] < 0'),
-    ("ignore config when resuming", 'json.loads(manifest.read_text()) != identity', 'json.loads(manifest.read_text())["examples"] != identity["examples"]'),
+    ("ignore config when resuming", 'canonical(json.loads(manifest.read_text())) != canonical(identity)', 'json.loads(manifest.read_text())["examples"] != identity["examples"]'),
+    ("compare resume identities as Python objects", 'canonical(json.loads(manifest.read_text())) != canonical(identity)', 'json.loads(manifest.read_text()) != identity'),
     ("ignore sample fingerprints", '{k: e[k] for k in ("example_id", "fingerprint")}', '{"example_id": e["example_id"]}'),
     ("ignore warmup in identity", '"warmup": warmup,', '"warmup": 0,'),
     ("rerun completed conditions", 'if key in done:\n                    continue', 'if False:\n                    continue'),

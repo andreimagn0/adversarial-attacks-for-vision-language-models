@@ -1,10 +1,9 @@
 # Resumable experiment runner
 
 This implements the orchestration part of #24. It does not finish #24's real
-experiment grid or provide a course model adapter. #10's schema, #12's canonical
-image/PNG path, attack implementations and #18's measured timings must land
-before course experiments can run. No study results or GPU-hour estimates have
-been fabricated. Do not close #24 on this PR.
+experiment grid or provide a course model adapter. Current main provides #10's
+schema and #12's canonical image/PNG helpers. Course runs still need the adapter,
+grid integration, and #18's measured timings before closing #24.
 
 The entry point is:
 
@@ -25,9 +24,12 @@ metric. `examples` returns a nonempty list with string `example_id` (question ID
 and `fingerprint` hashing canonical image bytes, question, all human answers and
 split. Include adapter commit, model revision and preprocessing version in config
 `provenance`. The runner binds every output directory to its runner format version,
-warm-up count, exact config and ordered example fingerprints. Changed targets,
-seeds, source data or preprocessing
-require a new directory. Never update provenance while reusing stale fingerprints.
+warm-up count, canonical JSON config and ordered example fingerprints. A config
+edit such as changing `75` to `75.0` changes cache identity and requires a new
+directory, as do changes to targets, seeds, source data or preprocessing.
+Plan the defense grid before crafting images. Adding a defense creates a new run
+and regenerates its images. The backend receives the full config, so reuse
+between runs requires a separate adapter contract for what changes pixels.
 
 `craft(example, attack, defense, seed)` returns canonical pixels. For a clean
 condition (`attack.name: none`), it returns the unchanged canonical clean image;
@@ -62,8 +64,13 @@ valid final JSON without a
 newline requires inspection and is never silently discarded. Malformed complete rows,
 including boolean aliases for numeric fields or target-success scores in clean runs,
 duplicate rows, changed run identity and corrupted PNGs raise errors. One writer
-per output directory is enforced with an OS lock. Use a local filesystem that
-supports `flock` and atomic replacement. Do not share one directory between jobs.
+per output directory is enforced with an OS lock. For course runs, use
+`results/<run-name>` under a checkout on a persistent filesystem confirmed to
+support `flock` and atomic replacement. The course adapter setup must confirm
+that path survives a GPU session restart. If the session only offers ephemeral
+local storage, stop or checkpoint the writer before copying the complete run
+directory to persistent storage, then restore it to local storage before resume.
+Use mounted Google Drive for those backups and use one directory per job.
 
 `estimate_hours` accepts measured seconds per forward/backward sample, examples,
 defenses, steps, EOT samples and inference seconds. It counts nonadaptive attack
@@ -82,16 +89,16 @@ python -m unittest tests.test_runner -v
 These tests use an explicit deterministic backend to check orchestration and
 restart behavior. They establish no real-model ASR, accuracy or latency claims.
 
-Run the reproducible mutation checks with the same test environment:
+The optional mutation script runs outside normal test discovery:
 
 ```bash
 python scripts/check_runner_mutations.py --output /tmp/runner-mutations.json
 ```
 
-The script first requires passing runner tests, then tests 32 explicit source
+The script first requires passing runner tests, then tests 33 explicit source
 mutations in separate temporary copies. They cover resume identity, partial
 appends, saved-image validation/reuse, synchronization, seeds, per-row durability,
 schema checks and runtime multipliers. Its report records the source hash and
 separates killed, survived, invalid and timed-out mutations. This is a targeted
-corpus, not a whole-project mutation score. Review validation caught all 32 with
-no invalid mutations or timeouts.
+corpus, not a whole-project mutation score. Update affected source matches when
+refactoring the runner.
