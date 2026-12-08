@@ -26,6 +26,9 @@ Simplifications and assumptions:
 * ``patch_features`` returns the penultimate layer's tokens with the CLS token
   dropped, matching what LLaVA consumes. For HF this is ``hidden_states[-2]``;
   for open_clip it is the output of all but the last residual block.
+* Text targets (e.g. "a photo of a banana") are not supported for now: there is
+  no text-embedding method and the HF surrogates load only the vision encoder.
+  The ensemble attack (#22) should use image targets.
 """
 
 from __future__ import annotations
