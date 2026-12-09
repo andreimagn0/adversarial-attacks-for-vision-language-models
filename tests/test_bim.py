@@ -67,6 +67,12 @@ class TestSchedule(unittest.TestCase):
         self.assertEqual(BIM(_vlm(), EPS, alpha=2 / 255).name, "bim_alpha2")
         self.assertEqual(BIM.name, "bim")  # the class default is untouched
 
+    def test_default_steps_scale_up_for_small_alpha(self):
+        for eps, alpha, steps in ((8, 0.5, 20), (2, 0.5, 4), (4, 0.3, 17), (8, 2, 10), (2, 2, 2)):
+            with self.subTest(eps=eps, alpha=alpha):
+                attack = BIM(_vlm(), eps / 255, alpha=alpha / 255)
+                self.assertEqual(attack.steps, steps)
+
     def test_parameter_validation(self):
         bad = [{"eps": -1 / 255}, {"eps": 8}, {"eps": True}, {"eps": "8/255"},
                {"steps": 0}, {"steps": 2.0}, {"alpha": -0.1}, {"alpha": 2}, {"mode": "x"}]

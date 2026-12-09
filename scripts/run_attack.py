@@ -174,6 +174,9 @@ def log_losses(path: Path, example_id: str, losses: Sequence[float]) -> None:
     written after the result row; an interrupted run can at most miss one entry.
     The ``.ndjson`` extension keeps it out of ``discover_jsonl_files``, which
     reads every ``*.jsonl`` under a folder as result rows.
+
+    Each value is measured before its step, so the last one is not the objective
+    of the returned image.
     """
     with path.open("a") as f:
         f.write(json.dumps({"example_id": example_id, "losses": list(losses)}) + "\n")
@@ -192,6 +195,8 @@ def run_attack(
     loss_dir = out_dir / "losses"
     loss_dir.mkdir(parents=True, exist_ok=True)
     done = load_done(path, condition, allowed_ids)
+    if not done:  # fresh start: drop losses left over from an earlier run
+        (loss_dir / f"{name}.ndjson").unlink(missing_ok=True)
 
     craft_seconds = []
     for i, ex in enumerate(examples, start=1):
@@ -261,7 +266,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
                     help="L-inf budgets in 1/255 units (default: 2 4 8)")
     ap.add_argument("--steps", type=int, default=None,
                     help="iterative attacks: steps for every eps "
-                         "(default: Kurakin, floor(min(eps+4, 1.25 eps)))")
+                         "(default: Kurakin, floor(min(eps+4, 1.25 eps)), "
+                         "scaled up if --alpha is below 1)")
     ap.add_argument("--alpha", type=float, default=None,
                     help="iterative attacks: step size in 1/255 units (default: 1)")
     ap.add_argument("--split", default="dev", choices=("dev", "eval"))
@@ -343,14 +349,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         torch.cuda.reset_peak_memory_stats()
 
         clean = run_clean(vlm, examples, images_dir, out_dir, args.seed, allowed_ids)
-        craft_seconds = []
         for attack in attacks:
             attack.vlm = vlm
-            craft_seconds += run_attack(
+            craft_seconds = run_attack(
                 attack, examples, clean, images_dir, out_dir, args.seed, allowed_ids
             )
-        if craft_seconds:
-            print(f"\nMedian time to craft one image: {statistics.median(craft_seconds):.2f} s")
+            if craft_seconds:  # per eps: the step count, and so the cost, differs
+                print(f"\nMedian time to craft one image at eps {attack.eps * 255:g}/255 "
+                      f"({attack.steps} steps): {statistics.median(craft_seconds):.2f} s")
         print(f"Peak GPU memory: {torch.cuda.max_memory_allocated() / 1024**3:.2f} GB")
 
     summarize(out_dir, {str(ex.question_id) for ex in examples})

@@ -174,6 +174,13 @@ class RunAttackTests(unittest.TestCase):
         rows = load_results([self.out / "bim_alpha0.5_eps8.jsonl"])
         self.assertEqual({(r.attack, r.steps) for r in rows}, {("bim_alpha0.5", 4)})
 
+    def test_fresh_run_discards_old_losses(self):
+        self.run_all(self.vlm(), attack=BIM)
+        losses = self.out / "losses" / "bim_eps8.ndjson"
+        (self.out / "bim_eps8.jsonl").unlink()  # rerun the condition from scratch
+        self.run_all(self.vlm(), attack=BIM)
+        self.assertEqual(len(losses.read_text().splitlines()), 3)
+
     def test_parse_args_attack_flags(self):
         args = script.parse_args(["--attack", "bim"])
         self.assertEqual(script.attack_kwargs(args), {})

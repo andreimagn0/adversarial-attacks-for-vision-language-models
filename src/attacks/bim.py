@@ -17,6 +17,10 @@ Defaults follow Kurakin et al.: ``alpha = 1/255`` and
     eps (x/255)   2   4   8
     steps         2   5  10
 
+An ``alpha`` below 1/255 scales the default step count up by ``(1/255) / alpha``
+(rounded up), so smaller steps cover as much distance. A larger ``alpha`` keeps
+the counts above. An explicit ``steps`` is used as given.
+
 Paredes La Torre et al.'s reference ``bim.py``
 (github.com/AlejandroParedesLT/vlm_attacks) uses the same alpha = 1/255 and
 the same projection (eps-ball, then [0, 1]), but eps = 16/255, 4000
@@ -58,7 +62,8 @@ class BIM(Attack):
         vlm: loaded wrapper from ``src.models.load_model("qwen2.5-vl-3b")``.
         eps: L-inf budget in [0, 1] pixel units.
         alpha: step size in the same units. Default ``1/255``.
-        steps: number of steps. Default :func:`kurakin_steps` of ``eps``.
+        steps: number of steps. Default :func:`kurakin_steps` of ``eps``,
+            scaled up if ``alpha`` is below ``1/255``.
         mode: ``"untargeted"`` (default) or ``"targeted"``.
 
     A non-default ``alpha`` changes ``name`` (e.g. ``bim_alpha0.5``): result
@@ -78,6 +83,8 @@ class BIM(Attack):
     ) -> None:
         if steps is None and isinstance(eps, (int, float)) and not isinstance(eps, bool):
             steps = kurakin_steps(eps)
+            if isinstance(alpha, (int, float)) and 0 < alpha < DEFAULT_ALPHA:
+                steps = math.ceil(steps * DEFAULT_ALPHA / alpha)
         super().__init__(vlm, eps=eps, alpha=alpha, steps=steps, mode=mode)
         if not math.isclose(self.alpha, DEFAULT_ALPHA, rel_tol=0, abs_tol=1e-12):
             self.name = f"bim_alpha{self.alpha * 255:g}"
