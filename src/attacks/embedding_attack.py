@@ -1,19 +1,50 @@
-"""CLIP embedding-disruption attack (#19).
+"""CLIP embedding-disruption attack (#19) and its spectral variant (#20).
 
 PGD in [0, 1] pixel space that pushes a surrogate's features of the image away
 from the features of the clean image. The objective to **maximize** is
 
     1 - cos(f(x_adv), f(x_clean))
 
-where ``f`` is one of two feature maps of a :class:`~src.attacks.surrogates.Surrogate`:
+where ``f`` is one of these feature maps of a :class:`~src.attacks.surrogates.Surrogate`:
 
 * ``"pooled"``: ``Surrogate.embed``, the ``(B, D)`` L2-normalized image embedding.
 * ``"patch"``: ``Surrogate.patch_features``, the ``(B, N, C)`` penultimate-layer
   patch tokens (what LLaVA consumes). The cosine is taken per patch token and
   averaged over the ``N`` tokens.
+* ``"spectral"``: the pooled embedding again, but the gradient is estimated in the
+  frequency domain (see below).
 
 The attack is crafted on the surrogate and later *transferred* to the VLMs (#21);
 it never touches a target model.
+
+Spectral variant (#20)
+----------------------
+Source: Paredes La Torre, arXiv:2603.16960v2, section 3.4. As written there: an
+ensemble of four CLIP encoders (ViT-B/32, B/16, L/14, L/14-336) maximizes the
+cosine distance between clean and perturbed image embeddings; the perturbation is
+updated through the discrete cosine transform with "SSA-CommonWeakness";
+L-infinity eps 16/255, step 1/255. The number of steps is not stated.
+
+The released code (github.com/AlejandroParedesLT/vlm_attacks,
+``agent_attack/agent_attack/attacks/clip_attack.py``) does not match that text: it
+runs SSA-CommonWeakness *toward a target caption*, with 500 steps and, per model
+and step, 20 copies built with noise sigma 16/255 and a spectrum mask uniform in
+[0.5, 1.5].
+
+Implemented here: each step averages the gradient over ``copies`` augmented images
+``idct(dct(x + noise) * mask)`` (SSA, spectrum simulation), taken with respect to
+the augmented image as in the released code, with that sigma and mask range.
+Differences from the paper, all deliberate:
+
+* the paper's untargeted image-embedding objective, not the code's text target;
+* one surrogate per run: no ensemble, hence no CommonWeakness step and no momentum;
+* 10 steps and 20 copies by default (the code's SSA class defaults), not 500 steps;
+* eps in {2, 4, 8}/255 with the sign step, random start and PNG path of #19;
+* augmented images are clipped to [0, 1], which the surrogates require;
+* a 2-D DCT per channel.
+
+Its ASR is therefore not comparable with the paper's 66.9%, which was measured on
+a shopping agent at eps 16/255.
 
 Contract and assumptions:
 
@@ -57,20 +88,25 @@ from torch import Tensor
 from src.attacks.surrogates import Surrogate
 from src.models.preprocess import check_linf, load_png, save_adv_png
 
-VARIANTS = ("pooled", "patch")
+VARIANTS = ("pooled", "patch", "spectral")
 EPS_GRID = (2 / 255, 4 / 255, 8 / 255)
 DEFAULT_STEPS = 30
+SPECTRAL_STEPS = 10
+SPECTRAL_COPIES = 20
+SPECTRAL_SIGMA = 16 / 255
+SPECTRAL_RHO = 0.5
+_COPY_BATCH = 5  # augmented copies per forward pass, to fit a ~10 GB GPU slice
 _GRID_TOLERANCE = 1e-4  # in 1/255 units, absorbs float32 rounding when quantizing
 
 
 def _features(surrogate: Surrogate, x: Tensor, variant: str) -> Tensor:
-    return surrogate.embed(x) if variant == "pooled" else surrogate.patch_features(x)
+    return surrogate.patch_features(x) if variant == "patch" else surrogate.embed(x)
 
 
 def _cosine(features: Tensor, reference: Tensor, variant: str) -> Tensor:
     """Per-example cosine, shape ``(B,)``."""
     cosine = F.cosine_similarity(features, reference, dim=-1)
-    return cosine if variant == "pooled" else cosine.mean(dim=-1)
+    return cosine.mean(dim=-1) if variant == "patch" else cosine
 
 
 def _check_variant(variant: str) -> None:
@@ -86,13 +122,50 @@ def _check_eps(eps: float) -> float:
     return float(eps)
 
 
+def dct_matrix(size: int, like: Tensor) -> Tensor:
+    """Orthonormal DCT-II matrix ``(size, size)`` with ``like``'s dtype and device."""
+    position = torch.arange(size, dtype=torch.float64)
+    matrix = torch.cos(math.pi * (2 * position + 1) * position[:, None] / (2 * size))
+    matrix *= math.sqrt(2 / size)
+    matrix[0] /= math.sqrt(2)
+    return matrix.to(device=like.device, dtype=like.dtype)
+
+
+def spectrum_augment(x: Tensor, generator: torch.Generator) -> Tensor:
+    """One random frequency-domain copy of each image: ``idct(dct(x + noise) * mask)``.
+
+    ``noise`` is Gaussian with sigma ``SPECTRAL_SIGMA`` and ``mask`` is uniform in
+    ``1 +- SPECTRAL_RHO``, one value per coefficient. The result is clipped to [0, 1].
+    """
+    rows, columns = dct_matrix(x.shape[-2], x), dct_matrix(x.shape[-1], x)
+    draw = dict(generator=generator, device=x.device, dtype=x.dtype)
+    noisy = x + torch.randn(x.shape, **draw) * SPECTRAL_SIGMA
+    mask = torch.rand(x.shape, **draw) * (2 * SPECTRAL_RHO) + 1 - SPECTRAL_RHO
+    spectrum = rows @ noisy @ columns.T
+    return (rows.T @ (spectrum * mask) @ columns).clamp(0, 1)
+
+
+def _spectral_gradient(
+    surrogate: Surrogate, x: Tensor, reference: Tensor, copies: int, generator: torch.Generator
+) -> Tensor:
+    """Mean over ``copies`` augmented images of the gradient of ``1 - cos``."""
+    total = torch.zeros_like(x)
+    for start in range(0, copies, _COPY_BATCH):
+        count = min(_COPY_BATCH, copies - start)
+        augmented = spectrum_augment(x.repeat(count, 1, 1, 1), generator).requires_grad_(True)
+        cosine = _cosine(surrogate.embed(augmented), reference.repeat(count, 1), "spectral")
+        (grad,) = torch.autograd.grad((1 - cosine).sum(), augmented)
+        total += grad.reshape(count, *x.shape).sum(dim=0)
+    return total / copies
+
+
 def similarity(surrogate: Surrogate, x: Tensor, x_clean: Tensor, variant: str = "pooled") -> Tensor:
     """Cosine between the surrogate's features of ``x`` and of ``x_clean``.
 
     Args:
         surrogate: a loaded surrogate.
         x, x_clean: ``(B, 3, H, W)`` in [0, 1], same shape.
-        variant: ``"pooled"`` or ``"patch"`` (see the module docstring).
+        variant: one of ``VARIANTS`` (see the module docstring).
 
     Returns:
         ``(B,)`` float tensor, 1.0 for identical features; not differentiable.
@@ -112,6 +185,7 @@ def disrupt(
     steps: int = DEFAULT_STEPS,
     step_size: float | None = None,
     seed: int = 0,
+    copies: int = SPECTRAL_COPIES,
 ) -> Tensor:
     """PGD that minimizes the cosine between ``f(x_adv)`` and ``f(x)``.
 
@@ -119,10 +193,11 @@ def disrupt(
         surrogate: a loaded surrogate (frozen, ``eval()``).
         x: clean images ``(B, 3, H, W)``, floating, in [0, 1].
         eps: L-infinity budget in [0, 1] pixel space (e.g. ``8 / 255``).
-        variant: ``"pooled"`` or ``"patch"``.
+        variant: one of ``VARIANTS``.
         steps: number of PGD steps (>= 1).
         step_size: sign-step size; default ``2.5 * eps / steps``.
         seed: seeds the random start (per call, on ``x``'s device).
+        copies: augmented images per step; used by ``"spectral"`` only.
 
     Returns:
         Detached float tensor with ``x``'s shape, dtype and device, within
@@ -133,6 +208,8 @@ def disrupt(
     eps = _check_eps(eps)
     if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
         raise ValueError("steps must be a positive integer")
+    if isinstance(copies, bool) or not isinstance(copies, int) or copies < 1:
+        raise ValueError("copies must be a positive integer")
     step_size = 2.5 * eps / steps if step_size is None else step_size
     if not math.isfinite(step_size) or step_size < 0 or (eps > 0 and step_size == 0):
         raise ValueError("step_size must be finite and positive for a nonzero budget")
@@ -152,11 +229,14 @@ def disrupt(
 
     with torch.enable_grad():
         for _ in range(steps):
-            leaf = adversarial.detach().requires_grad_(True)
-            objective = (1 - _cosine(_features(surrogate, leaf, variant), reference, variant)).sum()
-            (grad,) = torch.autograd.grad(objective, leaf)
+            if variant == "spectral":
+                grad = _spectral_gradient(surrogate, adversarial, reference, copies, generator)
+            else:
+                leaf = adversarial.detach().requires_grad_(True)
+                objective = (1 - _cosine(_features(surrogate, leaf, variant), reference, variant)).sum()
+                (grad,) = torch.autograd.grad(objective, leaf)
             adversarial = torch.minimum(
-                torch.maximum(leaf.detach() + step_size * grad.sign(), lower), upper
+                torch.maximum(adversarial + step_size * grad.sign(), lower), upper
             )
     return adversarial.detach()
 
@@ -205,6 +285,7 @@ def craft_and_save(
     eps: float,
     steps: int = DEFAULT_STEPS,
     seed: int = 0,
+    copies: int = SPECTRAL_COPIES,
 ) -> Dict[str, Any]:
     """Attack one image, save it as an 8-bit PNG and measure the saved file.
 
@@ -215,7 +296,7 @@ def craft_and_save(
         out_dir: root directory; the PNG goes to
             ``out_dir/<surrogate>/<variant>/eps<eps*255>/<example_id>.png``.
         example_id: file stem, e.g. the VQA ``question_id`` as a string.
-        variant, eps, steps, seed: see :func:`disrupt`.
+        variant, eps, steps, seed, copies: see :func:`disrupt`.
 
     Returns:
         A JSON-serializable log row: ``example_id``, ``surrogate``,
@@ -223,7 +304,8 @@ def craft_and_save(
         ``cos_float`` (before quantization), ``cos_png`` (on the reloaded file),
         ``cos_noise`` (:func:`sign_noise` with the same ``eps`` and ``seed``),
         ``linf_255`` (measured on the file), ``seconds`` (attack time) and
-        ``png`` (path relative to ``out_dir``).
+        ``png`` (path relative to ``out_dir``). ``"spectral"`` rows also carry
+        ``copies``.
 
     Raises ``AssertionError`` if the reloaded PNG is outside the budget.
     """
@@ -239,7 +321,7 @@ def craft_and_save(
     if cuda:
         torch.cuda.synchronize(x.device)
     started = time.perf_counter()
-    adversarial = disrupt(surrogate, x, eps, variant, steps=steps, seed=seed)
+    adversarial = disrupt(surrogate, x, eps, variant, steps=steps, seed=seed, copies=copies)
     if cuda:
         torch.cuda.synchronize(x.device)
     seconds = time.perf_counter() - started
@@ -249,7 +331,7 @@ def craft_and_save(
     loaded = load_png(path)[None].to(device=x.device, dtype=x.dtype)
     linf_255 = check_linf(loaded, x, eps)
     assert linf_255 <= eps_255 + 1e-3, f"saved PNG exceeds the budget: {linf_255} > {eps_255}"
-    return {
+    row = {
         "example_id": str(example_id),
         "surrogate": surrogate.name,
         "threat_model": surrogate.threat_model,
@@ -264,6 +346,9 @@ def craft_and_save(
         "seconds": seconds,
         "png": relative.as_posix(),
     }
+    if variant == "spectral":
+        row["copies"] = copies
+    return row
 
 
 def append_log(path: Union[str, Path], row: Dict[str, Any]) -> None:

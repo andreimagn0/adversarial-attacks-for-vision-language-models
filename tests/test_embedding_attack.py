@@ -22,10 +22,12 @@ from src.attacks.embedding_attack import (
     VARIANTS,
     append_log,
     craft_and_save,
+    dct_matrix,
     disrupt,
     quantize_to_budget,
     sign_noise,
     similarity,
+    spectrum_augment,
 )
 from src.models.preprocess import check_linf, load_png
 from tests.test_surrogates import (
@@ -134,7 +136,8 @@ class _AttackContract:
             (ValueError, dict(eps=1.5)),
             (ValueError, dict(eps=float("nan"))),
             (ValueError, dict(eps=EPS, steps=0)),
-            (ValueError, dict(eps=EPS, variant="spectral")),
+            (ValueError, dict(eps=EPS, variant="wavelet")),
+            (ValueError, dict(eps=EPS, variant="spectral", copies=0)),
             (ValueError, dict(eps=EPS, step_size=0.0)),
             (ValueError, dict(eps=EPS, x=x * 2)),
             (TypeError, dict(eps=EPS, x=x.double().numpy())),
@@ -225,6 +228,40 @@ class SignNoiseTests(unittest.TestCase):
         self.assertFalse(torch.equal(out, sign_noise(x, EPS, seed=4)))
 
 
+class SpectrumTests(unittest.TestCase):
+    def test_dct_is_orthonormal(self):
+        x = torch.rand(2, 3, 12, 12, dtype=torch.float64)
+        matrix = dct_matrix(12, x)
+        torch.testing.assert_close(matrix @ matrix.T, torch.eye(12, dtype=torch.float64))
+        torch.testing.assert_close(matrix.T @ (matrix @ x @ matrix.T) @ matrix, x)
+        flat = matrix @ torch.ones(12, 12, dtype=torch.float64) @ matrix.T
+        self.assertAlmostEqual(flat[0, 0].item(), 12.0)  # a flat image is all DC
+        self.assertLess(flat.abs().sum().item() - 12.0, 1e-9)
+
+    def test_augment_is_seeded_random_and_in_range(self):
+        x = grid_image(batch=2)
+
+        def augment(seed):
+            return spectrum_augment(x, torch.Generator().manual_seed(seed))
+
+        a = augment(1)
+        self.assertEqual(a.shape, x.shape)
+        self.assertGreaterEqual(a.min().item(), 0.0)
+        self.assertLessEqual(a.max().item(), 1.0)
+        self.assertTrue(torch.equal(a, augment(1)))
+        self.assertFalse(torch.equal(a, augment(2)))
+        self.assertGreater((a - x).abs().mean().item(), 0.01)
+
+    @unittest.skipUnless(HAS_TRANSFORMERS, "needs transformers")
+    def test_copies_change_the_attack_only_for_spectral(self):
+        s, x = tiny_hf_surrogate(), grid_image()
+        for variant, differs in (("spectral", True), ("pooled", False)):
+            few = disrupt(s, x, EPS, variant, steps=3, copies=1)
+            many = disrupt(s, x, EPS, variant, steps=3, copies=7)
+            with self.subTest(variant=variant):
+                self.assertEqual(not torch.equal(few, many), differs)
+
+
 class _FakeSubset:
     """Two grey images standing in for the VQA subset."""
 
@@ -283,6 +320,16 @@ class ResumeTests(unittest.TestCase):
         self.run_script()
         self.assertEqual(sorted(row["example_id"] for row in self.log()), ["100", "101"])
         self.assertIn("new images: 0", self.run_script())
+
+    def test_spectral_shares_the_folder_with_other_variants(self):
+        self.run_script()
+        self.run_script("--variant", "spectral", "--copies", "2")  # --steps 2 from run_script
+        rows = [row for row in self.log() if row["variant"] == "spectral"]
+        self.assertEqual([(row["copies"], row["steps"]) for row in rows], [(2, 2), (2, 2)])
+        self.assertTrue((self.out / rows[0]["png"]).exists())
+        self.assertIn("new images: 0", self.run_script())
+        with self.assertRaisesRegex(ValueError, "--copies 2, not 3"):
+            self.run_script("--variant", "spectral", "--copies", "3")
 
     def test_duplicate_rows_are_refused(self):
         self.run_script("--n", "1")
