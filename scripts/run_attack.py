@@ -1,4 +1,4 @@
-"""Run a gradient attack on Qwen2.5-VL-3B over the VQA v2 subset (issues #15, #16).
+"""Run a gradient attack on Qwen2.5-VL-3B over the VQA v2 subset (issues #15-#17).
 
 1. Clean pass: answer every example. These rows are the ASR baseline, and each
    prediction is reused as the untargeted attack label.
@@ -23,6 +23,7 @@ Usage (from the repo root, on a GPU session):
     uv run python -m scripts.run_attack --mode targeted
     uv run python -m scripts.run_attack --attack bim   # Kurakin steps: 2/5/10
     uv run python -m scripts.run_attack --attack bim --eps 8 --steps 20 --alpha 0.5
+    uv run python -m scripts.run_attack --attack pgd   # 20 steps, alpha 2.5*eps/steps
 
 No defense is applied here; the defense grid belongs to #24.
 """
@@ -41,7 +42,7 @@ from PIL import Image
 from torch import Tensor
 
 from scripts.aggregate import aggregate_rows, discover_jsonl_files, write_summary_csv
-from src.attacks import BIM, FGSM, TARGET_STRING, Attack, most_common_answer
+from src.attacks import BIM, FGSM, PGD, TARGET_STRING, Attack, most_common_answer
 from src.attacks.losses import MODES
 from src.eval import ResultRow, VQAExample, append_result, load_results, load_subset_manifest
 from src.eval.vqa_metric import normalize_answer, vqa_accuracy
@@ -51,10 +52,11 @@ from src.models.preprocess import canonicalize, check_linf, load_png, save_adv_p
 MODEL = "qwen2.5-vl-3b"
 VISION_ENCODER = "qwen2.5-vl"
 
-# Add PGD (#17) here.
-ATTACKS = {"fgsm": FGSM, "bim": BIM}
+ATTACKS = {"fgsm": FGSM, "bim": BIM, "pgd": PGD}
 # Attacks that take --steps and --alpha.
-ITERATIVE_ATTACKS = {"bim"}
+ITERATIVE_ATTACKS = {"bim", "pgd"}
+# Attacks with a random start, which take the run's --seed.
+SEEDED_ATTACKS = {"pgd"}
 
 LINF_TOLERANCE = 1e-3  # float error, in 1/255 units
 
@@ -265,11 +267,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap.add_argument("--eps", type=int, nargs="+", default=[2, 4, 8],
                     help="L-inf budgets in 1/255 units (default: 2 4 8)")
     ap.add_argument("--steps", type=int, default=None,
-                    help="iterative attacks: steps for every eps "
-                         "(default: Kurakin, floor(min(eps+4, 1.25 eps)), "
-                         "scaled up if --alpha is below 1)")
+                    help="iterative attacks: steps for every eps (default: pgd 20; "
+                         "bim floor(min(eps+4, 1.25 eps)), scaled up if --alpha is below 1)")
     ap.add_argument("--alpha", type=float, default=None,
-                    help="iterative attacks: step size in 1/255 units (default: 1)")
+                    help="iterative attacks: step size in 1/255 units "
+                         "(default: bim 1; pgd 2.5*eps/steps)")
     ap.add_argument("--split", default="dev", choices=("dev", "eval"))
     ap.add_argument("--n", type=int, default=None, help="only the first N examples")
     ap.add_argument("--seed", type=int, default=0)
@@ -300,12 +302,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 def attack_kwargs(args: argparse.Namespace) -> dict[str, Any]:
-    """Constructor arguments beyond eps and mode; only the flags actually given."""
+    """Constructor arguments beyond eps and mode: the flags given, plus any seed."""
     kwargs: dict[str, Any] = {}
     if args.steps is not None:
         kwargs["steps"] = args.steps
     if args.alpha is not None:
         kwargs["alpha"] = args.alpha / 255
+    if args.attack in SEEDED_ATTACKS:
+        kwargs["seed"] = args.seed
     return kwargs
 
 
