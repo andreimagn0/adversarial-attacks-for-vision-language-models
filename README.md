@@ -62,8 +62,12 @@ target. Qwen does not share LLaVA's CLIP vision tower. See
 [#13](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/13).
 
 Captioning, CTP backdoor experiments, and additional model variants are stretch
-work. A reduction from four defenses to two is a fallback if time requires it;
-no reduced set has been selected here.
+work; the CTP backdoor feasibility assessment
+([#25](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/25),
+**no-go** under our 10 GB MIG compute budget) is recorded in
+[docs/ctp_backdoor_feasibility.md](docs/ctp_backdoor_feasibility.md). A reduction
+from four defenses to two is a fallback if time requires it; no reduced set has
+been selected here.
 
 ## Repository layout
 
