@@ -1,0 +1,73 @@
+# Transfer attack x preprocessing defense grid for Issue #30.
+# Runs on both targets: llava-1.5-7b-4bit and qwen2.5-vl-3b.
+# Expanded and executed by scripts/run_transfer_grid.py -> src.eval.runner.run.
+
+models:
+  - llava-1.5-7b-4bit
+  - qwen2.5-vl-3b
+
+backend: src.eval.transfer_backend:create
+provenance: transfer-grid-v1
+subset: data/subset_vqav2.json
+seed: 42
+
+# Defenses swept across clean, non-adaptive, and adaptive conditions:
+defenses:
+  - name: none
+    params: {}
+  - name: jpeg
+    params: {quality: 50}
+  - name: jpeg
+    params: {quality: 75}
+  - name: jpeg
+    params: {quality: 90}
+  - name: gaussian_blur
+    params: {sigma: 0.5}
+  - name: gaussian_blur
+    params: {sigma: 1.0}
+  - name: gaussian_blur
+    params: {sigma: 1.5}
+  - name: bit_depth
+    params: {bits: 3}
+  - name: bit_depth
+    params: {bits: 4}
+  - name: bit_depth
+    params: {bits: 5}
+  - name: random_resize_pad
+    params: {scale_min: 0.9, scale_max: 1.1, target_size: 336}
+
+# Standard (non-adaptive) transfer attacks:
+standard_attacks:
+  - name: clip_spectral
+    vision_encoder: openai/clip-vit-large-patch14-336  # gray-box for LLaVA, black-box for Qwen
+    steps: 50
+    eps_list:
+      - 0.00784313725490196  # 2/255
+      - 0.01568627450980392  # 4/255
+      - 0.03137254901960784  # 8/255
+    params: {target: null}
+  - name: clip_spectral
+    vision_encoder: openai/clip-vit-base-patch16  # black-box surrogate for both targets
+    steps: 50
+    eps_list:
+      - 0.03137254901960784  # 8/255
+    params: {target: null}
+  - name: targeted_ensemble
+    vision_encoder: surrogate_ensemble
+    steps: 50
+    eps_list:
+      - 0.03137254901960784  # 8/255
+    params: {target: "banana"}
+
+# Adaptive transfer variants (defense inside surrogate loop via BPDA #27 / EOT #28):
+adaptive_attacks:
+  - name: clip_spectral
+    vision_encoder: openai/clip-vit-large-patch14-336
+    eps: 0.03137254901960784
+    steps: 50
+    params: {target: null}
+  - name: targeted_ensemble
+    vision_encoder: surrogate_ensemble
+    eps: 0.03137254901960784
+    steps: 50
+    params: {target: "banana"}
