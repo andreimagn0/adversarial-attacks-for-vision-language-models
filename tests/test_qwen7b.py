@@ -1,0 +1,159 @@
+"""Tests for Qwen2.5-VL-7B wrappers and scripts/eval_qwen7b.py (#26)."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+from PIL import Image
+import torch
+
+from scripts.aggregate import aggregate_rows
+from scripts.eval_qwen7b import build_defense, evaluate_subset, parse_defense_params
+from src.eval import load_vqav2_subset, sample_vqav2_subset, save_subset_manifest
+from src.models import MODEL_NAMES, Qwen7B4BitVL, Qwen7BVL, load_qwen_7b, load_qwen_7b_4bit
+from src.models.qwen import SKIP_MODULES
+
+
+class _FakeWrapper:
+    name = "qwen2.5-vl-7b"
+    model_id = "Qwen/Qwen2.5-VL-7B-Instruct"
+
+    def __init__(self, answer_fn):
+        self._answer_fn = answer_fn
+        self.calls = 0
+
+    def answer(self, image, question: str) -> str:
+        self.calls += 1
+        return self._answer_fn(image, question)
+
+
+class Qwen7BTests(unittest.TestCase):
+    def test_models_are_registered(self):
+        self.assertIn("qwen2.5-vl-7b", MODEL_NAMES)
+        self.assertIn("qwen2.5-vl-7b-4bit", MODEL_NAMES)
+        self.assertEqual(Qwen7BVL.name, "qwen2.5-vl-7b")
+        self.assertEqual(Qwen7B4BitVL.name, "qwen2.5-vl-7b-4bit")
+        self.assertTrue(callable(load_qwen_7b))
+        self.assertTrue(callable(load_qwen_7b_4bit))
+
+    @unittest.skipUnless(importlib.util.find_spec("transformers"), "transformers not installed")
+    def test_qwen_skip_list_protects_vision_side_only(self):
+        from transformers import Qwen2_5_VLConfig, Qwen2_5_VLForConditionalGeneration
+        from transformers.quantizers.quantizers_utils import should_convert_module
+
+        config = Qwen2_5_VLConfig(
+            vision_config={
+                "depth": 2,
+                "hidden_size": 32,
+                "intermediate_size": 64,
+                "num_heads": 4,
+                "out_hidden_size": 32,
+            },
+            text_config={
+                "hidden_size": 32,
+                "intermediate_size": 64,
+                "num_hidden_layers": 2,
+                "num_attention_heads": 4,
+                "num_key_value_heads": 2,
+                "vocab_size": 128,
+            },
+        )
+        with torch.device("meta"):
+            model = Qwen2_5_VLForConditionalGeneration(config)
+
+        quantized = {"visual": 0, "language_model": 0, "lm_head": 0}
+        kept = dict(quantized)
+        for name, module in model.named_modules():
+            if isinstance(module, torch.nn.Linear):
+                part = name.split(".")[1] if name.startswith("model.") else name
+                bucket = quantized if should_convert_module(name, SKIP_MODULES) else kept
+                bucket[part] += 1
+
+        self.assertEqual(quantized["visual"], 0)
+        self.assertEqual(quantized["lm_head"], 0)
+        self.assertGreater(kept["visual"], 0)
+        self.assertGreater(quantized["language_model"], 0)
+        self.assertEqual(kept["language_model"], 0)
+
+    def test_build_defense_returns_effective_params_and_rejects_unknown(self):
+        defense, eff = build_defense("jpeg", {}, seed=42)
+        self.assertIsNotNone(defense)
+        self.assertEqual(eff, {"quality": 75})
+
+        params = parse_defense_params(["sigma=1"])
+        _, eff_blur = build_defense("gaussian_blur", params, seed=42)
+        self.assertEqual(eff_blur, {"sigma": 1.0})
+        self.assertIsInstance(eff_blur["sigma"], float)
+
+        with self.assertRaises(ValueError):
+            build_defense("jpeg", {"sigma": 1.0}, seed=42)
+
+    def test_evaluate_subset_clean_and_transfer_with_defense(self):
+        q_payload = {
+            "questions": [
+                {"image_id": 10, "question_id": 100, "question": "What animal?"},
+                {"image_id": 11, "question_id": 101, "question": "What color?"},
+            ]
+        }
+        a_payload = {
+            "annotations": [
+                {"image_id": 10, "question_id": 100, "answers": [{"answer": "cat"}] * 10},
+                {"image_id": 11, "question_id": 101, "answers": [{"answer": "blue"}] * 10},
+            ]
+        }
+        examples = sample_vqav2_subset(q_payload, a_payload, n_eval=2, n_dev=0, seed=42)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            manifest = save_subset_manifest(examples, tmp / "subset.json", seed=42)
+            img_dir = tmp / "images"
+            adv_dir = tmp / "adv"
+            img_dir.mkdir()
+            adv_dir.mkdir()
+
+            for ex in examples:
+                Image.new("RGB", (336, 336), color=(20, 40, 60)).save(img_dir / ex.image_filename)
+                Image.new("RGB", (336, 336), color=(200, 10, 10)).save(
+                    adv_dir / f"{ex.question_id}.png"
+                )
+
+            dataset = load_vqav2_subset(manifest, img_dir, split="eval")
+
+            clean_wrapper = _FakeWrapper(lambda _img, q: "cat" if "animal" in q else "blue")
+            clean_rows = evaluate_subset(clean_wrapper, dataset, seed=42)
+            self.assertEqual(clean_wrapper.calls, 3)
+            self.assertEqual(len(clean_rows), 2)
+            self.assertTrue(all(r.vqa_acc == 1.0 for r in clean_rows))
+
+            adv_wrapper = _FakeWrapper(lambda _img, _q: "banana")
+            adv_rows = evaluate_subset(
+                adv_wrapper,
+                dataset,
+                attack="clip_spectral",
+                eps=8 / 255,
+                steps=50,
+                vision_encoder="openai/clip-vit-large-patch14-336",
+                defense_name="jpeg",
+                defense_params={},
+                target_str="banana",
+                adv_dir=adv_dir,
+                seed=42,
+            )
+            self.assertEqual(len(adv_rows), 2)
+            self.assertTrue(all(r.target_hit is True for r in adv_rows))
+            self.assertTrue(all(r.defense_params == {"quality": 75} for r in adv_rows))
+
+            with self.assertRaises(ValueError):
+                evaluate_subset(clean_wrapper, dataset, attack="none", adv_dir=adv_dir)
+            with self.assertRaises(ValueError):
+                evaluate_subset(clean_wrapper, dataset, attack="clip_spectral", adv_dir=None)
+
+            summaries = aggregate_rows(clean_rows + adv_rows)
+            self.assertEqual(len(summaries), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
