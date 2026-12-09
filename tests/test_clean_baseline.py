@@ -20,7 +20,7 @@ from scripts.run_clean_baseline import (
     run_clean_baseline,
     summarize,
 )
-from src.eval import RESULT_FIELDS, VQAExample, append_result, load_results
+from src.eval import OPTIONAL_RESULT_FIELDS, RESULT_FIELDS, VQAExample, append_result, load_results
 from src.models import MODEL_NAMES
 
 MODEL = "qwen2.5-vl-3b"
@@ -112,7 +112,10 @@ class RunCleanBaselineTests(unittest.TestCase):
         saved = load_results([self.out])
         self.assertEqual(len(saved), 3)
         for ex, row, saved_row in zip(examples, rows, saved):
-            self.assertEqual(tuple(row), tuple(RESULT_FIELDS))
+            # Required fields in schema order; optional fields (e.g. target) may follow.
+            self.assertEqual(tuple(row)[:len(RESULT_FIELDS)], tuple(RESULT_FIELDS))
+            self.assertLessEqual(set(row) - set(RESULT_FIELDS), set(OPTIONAL_RESULT_FIELDS))
+            self.assertIsNone(row.get("target"))
             self.assertEqual(saved_row.to_dict(), row)
             self.assertEqual(row["example_id"], str(ex.question_id))
             self.assertEqual(row["model"], MODEL)
