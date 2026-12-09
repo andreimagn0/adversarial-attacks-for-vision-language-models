@@ -129,9 +129,12 @@ class Attack(ABC):
         return grad
 
     def project(self, x_adv: Tensor, x: Tensor) -> Tensor:
-        """Clip ``x_adv`` into the eps-ball around ``x`` and into [0, 1]."""
+        """Clip ``x_adv`` into the eps-ball around ``x`` and into [0, 1].
+
+        The result is detached, so it carries no autograd history.
+        """
         x_adv = torch.max(torch.min(x_adv, x + self.eps), x - self.eps)
-        return x_adv.clamp(0.0, 1.0).detach() # note: detach ensures result carries no autograd history
+        return x_adv.clamp(0.0, 1.0).detach()
 
     @staticmethod
     def check_input(x: Tensor) -> None:
