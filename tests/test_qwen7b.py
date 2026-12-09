@@ -128,6 +128,14 @@ class Qwen7BTests(unittest.TestCase):
             self.assertEqual(len(clean_rows), 2)
             self.assertTrue(all(r.vqa_acc == 1.0 for r in clean_rows))
 
+            clean_jpeg_rows = evaluate_subset(
+                clean_wrapper,
+                dataset,
+                defense_name="jpeg",
+                defense_params={},
+                seed=42,
+            )
+
             adv_wrapper = _FakeWrapper(lambda _img, _q: "banana")
             adv_rows = evaluate_subset(
                 adv_wrapper,
@@ -151,8 +159,8 @@ class Qwen7BTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 evaluate_subset(clean_wrapper, dataset, attack="clip_spectral", adv_dir=None)
 
-            summaries = aggregate_rows(clean_rows + adv_rows)
-            self.assertEqual(len(summaries), 2)
+            summaries = aggregate_rows(clean_rows + clean_jpeg_rows + adv_rows)
+            self.assertEqual(len(summaries), 3)
 
 
 if __name__ == "__main__":

@@ -201,6 +201,7 @@ def evaluate_subset(
                 target_hit=target_hit,
                 latency_ms=latency_ms,
                 seed=seed,
+                target=target_str,
             )
         )
     return rows
