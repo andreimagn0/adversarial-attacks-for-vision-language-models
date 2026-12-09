@@ -33,6 +33,10 @@ Contract and assumptions:
 * The success measure for this attack is the cosine on the saved PNG
   (:func:`craft_and_save`), not on the float tensor: attacked images are
   evaluated through the 8-bit PNG path.
+* Random noise of the same size also lowers the cosine, so each saved image is
+  compared with a noise baseline: every value moved by +eps or -eps at random.
+* A seed gives different random starts on CPU and GPU, so the attack images are
+  reproducible only on the same kind of device.
 * Surrogate parameters are frozen, so only ``x`` receives gradients;
   ``torch.autograd.grad`` is used so no ``.grad`` state leaks. Only the clean
   reference features are computed under ``no_grad``; they are constants.
@@ -179,6 +183,19 @@ def quantize_to_budget(x_adv: Tensor, x_clean: Tensor, eps: float) -> Tensor:
     return (levels / 255).to(device=x_adv.device, dtype=x_adv.dtype)
 
 
+def sign_noise(x: Tensor, eps: float, seed: int = 0) -> Tensor:
+    """``x`` moved by +eps or -eps at random in every value, on the 8-bit grid.
+
+    The baseline for :func:`disrupt`: same budget, no optimization. The signs are
+    drawn on the CPU, so a seed gives the same noise on every device.
+    """
+    eps = _check_eps(eps)
+    generator = torch.Generator().manual_seed(seed)
+    signs = torch.randint(0, 2, x.shape, generator=generator) * 2 - 1
+    noisy = (x + eps * signs.to(device=x.device, dtype=x.dtype)).clamp(0, 1)
+    return quantize_to_budget(noisy, x, eps)
+
+
 def craft_and_save(
     surrogate: Surrogate,
     x: Tensor,
@@ -204,6 +221,7 @@ def craft_and_save(
         A JSON-serializable log row: ``example_id``, ``surrogate``,
         ``threat_model``, ``variant``, ``eps_255``, ``steps``, ``seed``,
         ``cos_float`` (before quantization), ``cos_png`` (on the reloaded file),
+        ``cos_noise`` (:func:`sign_noise` with the same ``eps`` and ``seed``),
         ``linf_255`` (measured on the file), ``seconds`` (attack time) and
         ``png`` (path relative to ``out_dir``).
 
@@ -241,6 +259,7 @@ def craft_and_save(
         "seed": seed,
         "cos_float": cos_float,
         "cos_png": similarity(surrogate, loaded, x, variant).item(),
+        "cos_noise": similarity(surrogate, sign_noise(x, eps, seed), x, variant).item(),
         "linf_255": linf_255,
         "seconds": seconds,
         "png": relative.as_posix(),

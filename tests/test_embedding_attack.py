@@ -7,10 +7,16 @@ All tests use tiny randomly initialized surrogates (no downloads, CPU). They nee
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 import torch
+from PIL import Image
 
+from scripts import run_embedding_attack
 from src.attacks.embedding_attack import (
     EPS_GRID,
     VARIANTS,
@@ -18,6 +24,7 @@ from src.attacks.embedding_attack import (
     craft_and_save,
     disrupt,
     quantize_to_budget,
+    sign_noise,
     similarity,
 )
 from src.models.preprocess import check_linf, load_png
@@ -159,6 +166,10 @@ class _AttackContract:
                         (row["surrogate"], row["variant"], row["eps_255"], row["steps"], row["seed"]),
                         (s.name, variant, 4.0, 3, 7),
                     )
+                    noisy = sign_noise(x, 4 / 255, seed=7)
+                    self.assertAlmostEqual(
+                        row["cos_noise"], similarity(s, noisy, x, variant).item(), places=6
+                    )
                     json.dumps(row)  # serializable
 
 
@@ -200,6 +211,84 @@ class QuantizeTests(unittest.TestCase):
     def test_zero_eps_on_the_grid_returns_the_clean_image(self):
         clean = grid_image()
         self.assertTrue(torch.equal(quantize_to_budget(clean + 0.3 / 255, clean, 0.0), clean))
+
+
+class SignNoiseTests(unittest.TestCase):
+    def test_every_value_moves_by_eps_unless_clipped(self):
+        x = grid_image()
+        out = sign_noise(x, EPS, seed=3)
+        change = ((out - x) * 255).round()
+        inside = (x * 255 >= 8) & (x * 255 <= 247)
+        self.assertTrue(torch.equal(change[inside].abs(), torch.full_like(change[inside], 8)))
+        self.assertLessEqual((out - x).abs().max().item(), EPS + 1e-6)
+        self.assertTrue(torch.equal(out, sign_noise(x, EPS, seed=3)))
+        self.assertFalse(torch.equal(out, sign_noise(x, EPS, seed=4)))
+
+
+class _FakeSubset:
+    """Two grey images standing in for the VQA subset."""
+
+    def __len__(self):
+        return 2
+
+    def get_metadata(self, i):
+        return SimpleNamespace(question_id=100 + i)
+
+    def __getitem__(self, i):
+        return Image.new("RGB", (48, 48), (60 + 100 * i,) * 3), None, None
+
+
+@unittest.skipUnless(HAS_TRANSFORMERS, "needs transformers")
+class ResumeTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.out = Path(directory.name)
+        self.surrogate = tiny_hf_surrogate()
+
+    def run_script(self, *extra):
+        argv = [
+            "run_embedding_attack", "--surrogate", "clip-vit-base-patch16", "--out", str(self.out),
+            "--variant", "pooled", "--eps", "8", "--steps", "2", "--device", "cpu", *extra,
+        ]
+        self.surrogate.name = "clip-vit-base-patch16"
+        with mock.patch("sys.argv", argv), \
+                mock.patch.object(run_embedding_attack, "load_vqav2_subset", return_value=_FakeSubset()), \
+                mock.patch.object(run_embedding_attack, "load_surrogate", return_value=self.surrogate), \
+                redirect_stdout(StringIO()) as printed:
+            run_embedding_attack.main()
+        return printed.getvalue()
+
+    def log(self):
+        path = self.out / "clip-vit-base-patch16" / "attack_log.jsonl"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_same_settings_resume(self):
+        self.assertIn("random noise mean", self.run_script("--n", "1"))
+        self.assertIn("new images: 1 (skipped 1 already done)", self.run_script())
+        self.assertEqual([row["example_id"] for row in self.log()], ["100", "101"])
+
+    def test_other_steps_or_seed_is_refused(self):
+        self.run_script()
+        before = self.log()
+        with self.assertRaisesRegex(ValueError, "--steps 2 --seed 0.*another --out"):
+            self.run_script("--steps", "3")
+        with self.assertRaisesRegex(ValueError, "--steps 2 --seed 0.*another --out"):
+            self.run_script("--seed", "1")
+        self.assertEqual(self.log(), before)
+
+    def test_deleted_png_is_recrafted_without_a_duplicate_row(self):
+        self.run_script()
+        (self.out / self.log()[0]["png"]).unlink()
+        self.run_script()
+        self.assertEqual(sorted(row["example_id"] for row in self.log()), ["100", "101"])
+        self.assertIn("new images: 0", self.run_script())
+
+    def test_duplicate_rows_are_refused(self):
+        self.run_script("--n", "1")
+        append_log(self.out / "clip-vit-base-patch16" / "attack_log.jsonl", self.log()[0])
+        with self.assertRaisesRegex(ValueError, "two rows"):
+            self.run_script()
 
 
 class LogTests(unittest.TestCase):

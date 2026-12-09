@@ -9,7 +9,9 @@ as an 8-bit PNG and measures the cosine to the clean image on the *saved file*:
 
 The PNGs feed the transfer evaluation (#21). Load one surrogate per process (the
 memory budget is ~10 GB). Re-running skips images that already have a PNG and a
-log row. Seeds are ``--seed + question_id``, so results do not depend on order.
+log row; it stops if the log was written with another ``--steps`` or ``--seed``,
+because the PNG paths do not record them. Seeds are ``--seed + question_id``, so
+results do not depend on order.
 
 Usage (from the repo root, on a GPU session):
     uv run python -m scripts.run_embedding_attack --surrogate clip-vit-large-patch14-336 --split dev --n 10
@@ -35,16 +37,43 @@ from src.eval.dataset import download_subset_images, load_vqav2_subset
 from src.models.preprocess import canonicalize
 
 
-def done_keys(log_path: Path, out_dir: Path) -> set:
-    """Keys ``(example_id, variant, eps_255)`` that have a log row and a PNG."""
+def resume_keys(log_path: Path, out_dir: Path, steps: int, seed: int, wanted: set) -> set:
+    """Keys ``(example_id, variant, eps_255)`` that are already done.
+
+    Raises ``ValueError`` if the log holds a row made with another ``steps`` or
+    base ``seed``, or two rows for one image: neither the key nor the PNG path
+    records those settings, so resuming would mix or overwrite runs. A row in
+    ``wanted`` whose PNG is gone is dropped from the log, so that recrafting the
+    image does not leave a duplicate.
+    """
     if not log_path.exists():
         return set()
-    keys = set()
-    for line in log_path.read_text(encoding="utf-8").splitlines():
+    done, seen, kept = set(), set(), []
+    lines = log_path.read_text(encoding="utf-8").splitlines()
+    for line in lines:
         row = json.loads(line)
+        key = (row["example_id"], row["variant"], row["eps_255"])
+        base_seed = row["seed"] - int(row["example_id"])
+        if (row["steps"], base_seed) != (steps, seed):
+            raise ValueError(
+                f"{log_path} was made with --steps {row['steps']} --seed {base_seed}, "
+                f"not --steps {steps} --seed {seed}. Use another --out."
+            )
+        if key in seen:
+            raise ValueError(
+                f"{log_path} has two rows for {key}. Keep only the last one, or use another --out."
+            )
+        seen.add(key)
         if (out_dir / row["png"]).exists():
-            keys.add((row["example_id"], row["variant"], row["eps_255"]))
-    return keys
+            done.add(key)
+        elif key in wanted:
+            continue
+        kept.append(line)
+    if len(kept) < len(lines):
+        temporary = log_path.with_suffix(".tmp")
+        temporary.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n")
+        temporary.replace(log_path)
+    return done
 
 
 def main() -> None:
@@ -71,7 +100,11 @@ def main() -> None:
     variants = VARIANTS if args.variant == "both" else (args.variant,)
     out_dir = Path(args.out)
     log_path = out_dir / args.surrogate / "attack_log.jsonl"
-    finished = done_keys(log_path, out_dir)
+    wanted = {
+        (str(data.get_metadata(i).question_id), variant, round(float(eps_255), 6))
+        for i in indices for variant in variants for eps_255 in args.eps
+    }
+    finished = resume_keys(log_path, out_dir, args.steps, args.seed, wanted)
 
     if args.device.startswith("cuda"):
         torch.cuda.init()
@@ -107,6 +140,7 @@ def main() -> None:
                 cos = [r["cos_png"] for r in group]
                 print(f"  {variant:6} eps {eps_255:g}/255: n={len(group)}, cosine on PNG "
                       f"mean {statistics.fmean(cos):.4f} (min {min(cos):.4f}, max {max(cos):.4f}), "
+                      f"random noise mean {statistics.fmean(r['cos_noise'] for r in group):.4f}, "
                       f"{statistics.median(r['seconds'] for r in group):.2f} s/image")
     if args.device.startswith("cuda"):
         print(f"peak GPU memory {torch.cuda.max_memory_allocated() / 1024**3:.2f} GB")
