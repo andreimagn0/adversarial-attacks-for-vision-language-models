@@ -1,0 +1,195 @@
+"""Real CLIP generation and VLM transfer evaluation for issue #22.
+
+Run generation and each target model in separate processes on the MIG slice.
+Outputs are immutable once complete; a rerun validates and resumes each PNG.
+"""
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict
+import importlib.metadata
+import json
+from pathlib import Path
+import subprocess
+import time
+import urllib.request
+
+import torch
+
+from src.attacks.surrogates import REGISTRY, load_surrogate
+from src.attacks.targeted_ensemble import TargetedEnsembleAttack, image_targets, save_adversarial_png
+from src.eval.dataset import load_subset_manifest
+from src.eval.ensemble_backend import EnsembleBackend, file_hash, pixels, validate_pixels
+from src.eval.runner import _atomic_json, canonical, digest, run
+from src.eval.vqa_metric import normalize_answer
+from src.models.preprocess import load_png, save_adv_png
+
+
+def environment():
+    packages = {}
+    for name in ("torch", "torchvision", "transformers", "open-clip-torch", "pillow", "numpy"):
+        packages[name] = importlib.metadata.version(name)
+    return {"packages": packages, "git_commit": subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], text=True).strip(),
+        "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"}
+
+
+def source_image(example, directory):
+    path = directory / example.image_filename
+    if not path.exists():
+        directory.mkdir(parents=True, exist_ok=True)
+        url = "https://s3.amazonaws.com/images.cocodataset.org/val2014/" + example.image_filename
+        temporary = path.with_suffix(".download")
+        with urllib.request.urlopen(url, timeout=90) as response:
+            temporary.write_bytes(response.read())
+        # Decode before publishing a download.
+        pixels(temporary)
+        temporary.replace(path)
+    return path
+
+
+def generate(args):
+    if args.n < 1 or args.steps < 1 or any(e not in (2, 4, 8) for e in args.eps):
+        raise ValueError("positive n/steps and eps levels from {2,4,8} required")
+    if len(set(args.surrogates)) != len(args.surrogates) or len(args.surrogates) < 2:
+        raise ValueError("choose at least two distinct surrogates")
+    source = load_subset_manifest(args.manifest)
+    target = next(e for e in source if e.question_id == args.target_id)
+    if target.split != "dev":
+        raise ValueError("select the target using development data only")
+    concept = normalize_answer(args.target_answer)
+    if concept not in [normalize_answer(a) for a in target.answers]:
+        raise ValueError("target concept must be an annotated answer for the target image")
+    selected = [e for e in source if e.split == args.split and e.image_id != target.image_id
+                and concept not in [normalize_answer(a) for a in e.answers]][:args.n]
+    if len(selected) != args.n:
+        raise ValueError("not enough eligible examples")
+    args.output.mkdir(parents=True, exist_ok=True)
+    # Bind resume to actual source bytes and implementation, not just IDs. An
+    # edited source JPEG must never inherit diagnostics from a previous image.
+    target_path = source_image(target, args.images_dir)
+    image_paths = {e.question_id: source_image(e, args.images_dir) for e in selected}
+    identity = {"manifest_sha256": file_hash(args.manifest), "split": args.split,
+                "question_ids": [e.question_id for e in selected],
+                "target_question_id": target.question_id, "target_answer": args.target_answer,
+                "surrogates": args.surrogates, "eps_levels": args.eps,
+                "steps": args.steps, "seed": args.seed,
+                "step_size_rule": "2.5 * eps / steps", "random_start": False,
+                "target_source_sha256": file_hash(target_path),
+                "image_source_sha256": {str(qid): file_hash(p) for qid, p in image_paths.items()},
+                "implementation_sha256": file_hash(__file__), "environment": environment()}
+    identity_path = args.output / "generation.json"
+    if identity_path.exists() and canonical(json.loads(identity_path.read_text())) != canonical(identity):
+        raise ValueError("generation identity changed; choose a new output directory")
+    _atomic_json(identity_path, identity)
+    torch.manual_seed(args.seed)
+    torch.set_num_threads(4)
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    target_pixels = pixels(target_path).to(device)
+    save_adv_png(target_pixels, args.output / "target.png")
+    encoders, checkpoints = {}, {}
+    for name in args.surrogates:
+        surrogate = load_surrogate(name, device=device)
+        encoders[name] = surrogate.embed
+        checkpoints[name] = {**asdict(REGISTRY[name]),
+            "resolved_revision": getattr(getattr(surrogate.model, "config", None), "_commit_hash", None)}
+    targets = image_targets(encoders, target_pixels)
+    records = []
+    for example in selected:
+        clean = pixels(image_paths[example.question_id]).to(device)
+        clean_path = args.output / f"clean-{example.question_id}.png"
+        save_adv_png(clean, clean_path)
+        record = {"example_id": str(example.question_id), "question": example.question,
+                  "answers": example.answers, "split": example.split,
+                  "clean_png": clean_path.name, "clean_sha256": file_hash(clean_path), "attacks": {}}
+        for level in args.eps:
+            attack = TargetedEnsembleAttack(encoders, targets, eps=level / 255, steps=args.steps)
+            path = args.output / f"adv-{example.question_id}-eps{level}.png"
+            diagnostic = path.with_suffix(".json")
+            if path.exists() and diagnostic.exists():
+                detail = json.loads(diagnostic.read_text())
+                if detail["sha256"] != file_hash(path) or detail["identity"] != digest(identity):
+                    raise ValueError("saved attack provenance changed")
+                validate_pixels(load_png(path).unsqueeze(0).to(device), clean, level / 255)
+            else:
+                before = attack.similarity(clean)
+                if device.startswith("cuda"):
+                    torch.cuda.synchronize(); torch.cuda.reset_peak_memory_stats()
+                start = time.perf_counter()
+                adversarial = attack.run(clean)
+                if device.startswith("cuda"):
+                    torch.cuda.synchronize()
+                seconds = time.perf_counter() - start
+                temporary = path.with_suffix(".tmp.png")
+                saved = save_adversarial_png(adversarial, clean, temporary, eps=level / 255)
+                loaded = load_png(temporary).unsqueeze(0).to(device)
+                if not torch.equal(saved, loaded):
+                    raise ValueError("saved pixels differ from reloaded PNG")
+                measured = validate_pixels(loaded, clean, level / 255)
+                after = attack.similarity(loaded)
+                temporary.replace(path)
+                detail = {"identity": digest(identity), "sha256": file_hash(path),
+                          "before": before, "after": after, "linf_levels": measured,
+                          "generation_seconds": seconds,
+                          "peak_memory_bytes": torch.cuda.max_memory_allocated() if device.startswith("cuda") else 0}
+                _atomic_json(diagnostic, detail)
+            record["attacks"][str(level)] = {"png": path.name, **detail}
+            print(json.dumps({"id": example.question_id, "eps": level, **detail}), flush=True)
+        records.append(record)
+    _atomic_json(args.output / "manifest.json", {"identity": identity, "checkpoints": checkpoints,
+        "target_png": "target.png", "target_sha256": file_hash(args.output / "target.png"),
+        "environment": environment(), "examples": records})
+    print(f"Completed {len(records)} examples; manifest: {args.output / 'manifest.json'}", flush=True)
+
+
+def evaluate(args):
+    manifest = json.loads(args.manifest.read_text())
+    identity = manifest["identity"]
+    if args.eps not in [0, *identity["eps_levels"]]:
+        raise ValueError("epsilon not generated")
+    attack = {"name": "none", "eps": 0, "steps": 0, "params": {}}
+    if args.eps:
+        attack = {"name": "targeted_ensemble", "eps": args.eps / 255, "steps": identity["steps"],
+                  "params": {"target": identity["target_answer"], "manifest_sha256": file_hash(args.manifest)}}
+    config = {"model": args.model, "vision_encoder": "qwen2.5-vl" if args.model.startswith("qwen") else "clip-vit-l-336",
+              "backend": "src.eval.ensemble_backend:create", "subset": str(args.manifest.resolve()),
+              "seed": identity["seed"], "adaptive": False, "attack": attack,
+              "defenses": [{"name": "none", "params": {}}],
+              "provenance": canonical({"environment": environment(), "backend_sha256": file_hash(
+                  Path(__file__).parents[1] / "src/eval/ensemble_backend.py")})}
+    backend = EnsembleBackend(config)
+    count = run(config, backend, args.output, warmup=1)
+    if backend.wrapper is not None:
+        _atomic_json(args.output / "model.json", {"model": args.model,
+            "model_id": backend.wrapper.model_id, "resolved_revision": getattr(
+                backend.wrapper.model.config, "_commit_hash", None), "environment": environment()})
+    print(f"Wrote {count} new rows", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    gen = commands.add_parser("generate")
+    gen.add_argument("--manifest", type=Path, default=Path("data/subset_vqav2.json"))
+    gen.add_argument("--images-dir", type=Path, default=Path("data/images/val2014"))
+    gen.add_argument("--split", choices=("dev", "eval"), default="dev")
+    gen.add_argument("--n", type=int, default=10)
+    gen.add_argument("--target-id", type=int, default=141538003)
+    gen.add_argument("--target-answer", default="dog")
+    gen.add_argument("--surrogates", nargs="+", choices=list(REGISTRY), default=[
+        "clip-vit-base-patch16", "open-clip-vit-l-14-laion2b"])
+    gen.add_argument("--eps", type=int, nargs="+", default=[2, 4, 8])
+    gen.add_argument("--steps", type=int, default=30)
+    gen.add_argument("--seed", type=int, default=0)
+    gen.add_argument("--output", type=Path, required=True)
+    ev = commands.add_parser("evaluate")
+    ev.add_argument("--manifest", type=Path, required=True)
+    ev.add_argument("--model", choices=("qwen2.5-vl-3b", "llava-1.5-7b-4bit"), required=True)
+    ev.add_argument("--eps", type=int, required=True)
+    ev.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    (generate if args.command == "generate" else evaluate)(args)
+
+
+if __name__ == "__main__":
+    main()
