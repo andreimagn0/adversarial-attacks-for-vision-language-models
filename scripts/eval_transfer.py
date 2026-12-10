@@ -181,13 +181,16 @@ def record_copies(
 
     :func:`evaluate` records the copies of each row it writes. A spectral
     condition with no record yet (rows written before the record existed) takes
-    the logged copies here. Returns the record and the conditions whose
+    the logged copies here; such rows are trusted to match the first logs read
+    for them, so a condition extended after re-crafting without a record for its
+    older rows cannot be caught. Entries whose rows are gone are dropped. Returns the record and the conditions whose
     recorded copies differ from ``logged``: some of their rows come from images
     crafted with other copies.
     """
     record = load_copies(out_dir)
     conditions = {(r.model, r.attack, r.eps, r.steps, r.seed) for r in rows
                   if r.attack not in (CLEAN, NOISE) and split_attack_name(r.attack)[0] == "spectral"}
+    record = {key: copies for key, copies in record.items() if key in conditions}
     mismatched = []
     for key in sorted(conditions):
         now = sorted(logged.get(key[1:], ()))
@@ -195,6 +198,9 @@ def record_copies(
             record[key] = now
         elif now and record[key] != now:
             mismatched.append(key)
+    path = out_dir / COPIES_FILE
+    if path.exists() and not record:
+        path.unlink()
     save_copies(out_dir, record)
     return record, mismatched
 
@@ -478,7 +484,7 @@ def compute_note(
 
 def compute_lines(passes: dict[str, set[int]], assumed: bool, recorded: bool) -> list[str]:
     listed = ", ".join(f"{variant} {'/'.join(map(str, sorted(n)))}" for variant, n in sorted(passes.items()))
-    default = f"{SPECTRAL_DEFAULT_COPIES}, the #20 default, assumed where the attack logs were not read"
+    default = f"{SPECTRAL_DEFAULT_COPIES}, the #20 default, assumed where no attack log gave them"
     logged = f"from the attack logs, as recorded in `{COPIES_FILE}`"
     source = f"{logged}; elsewhere {default}" if assumed and recorded else default if assumed else logged
     return [
@@ -674,6 +680,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"{args.model}: {len(items) - len(pending)} rows already done, {len(pending)} to run")
 
     if pending:
+        record = load_copies(args.out)
+        on_disk = {(args.model, *key[1:]) for key in done}
+        kept = {k: v for k, v in record.items() if k[0] != args.model or k in on_disk}
+        if kept != record:  # rows deleted since they were recorded
+            (args.out / COPIES_FILE).unlink()
+            save_copies(args.out, kept)
+
         from src.models import load_model
 
         vlm = load_model(args.model, device=args.device, seed=args.seed)

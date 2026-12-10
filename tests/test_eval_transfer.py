@@ -301,7 +301,7 @@ class PairedTestTests(TempCase):
                     model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
         table = et.summarize(self.fx.out)
         self.assertIn("passes per image are: pooled 30, spectral 200.", table)
-        self.assertIn("assumed where the attack logs were not read", table)
+        self.assertIn("assumed where no attack log gave them", table)
         self.assertIn(f"| {LLAVA} | 8/255 | pooled ({SHARED}) | spectral ({SHARED}) | 2 | 0 | 0 | 1.000 |", table)
 
     def test_runs_that_differ_only_in_seed_are_told_apart(self):
@@ -486,6 +486,22 @@ class MainTests(TempCase):
                 et.main(self.argv())
         record = json.loads((self.fx.out / et.COPIES_FILE).read_text(encoding="utf-8"))
         self.assertEqual([e["copies"] for e in record], [[5]])
+
+    def test_redoing_a_model_drops_its_old_copies(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8, variant="spectral", steps=10, copies=5)
+        with mock.patch("src.models.load_model", return_value=StubVLM()), \
+                redirect_stdout(io.StringIO()) as printed:
+            et.main(self.argv())
+            (self.fx.out / f"{LLAVA}.jsonl").unlink()
+            log = self.fx.attacks / SHARED / "attack_log.jsonl"
+            log.write_text(log.read_text(encoding="utf-8").replace('"copies": 5', '"copies": 40'),
+                           encoding="utf-8")
+            printed.truncate(0)
+            et.main(self.argv())
+        record = json.loads((self.fx.out / et.COPIES_FILE).read_text(encoding="utf-8"))
+        self.assertEqual([e["copies"] for e in record], [[40]])
+        self.assertNotIn("**Warning:**", printed.getvalue())
 
     def test_bad_image_fails_before_loading_a_model(self):
         self.fx.attack(11, 8)
