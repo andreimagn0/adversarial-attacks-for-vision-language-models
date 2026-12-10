@@ -21,7 +21,8 @@ from src.models.preprocess import save_adv_png
 
 
 class TinySurrogate:
-    model = SimpleNamespace(config=SimpleNamespace(_commit_hash="fixture"))
+    model = SimpleNamespace(config=SimpleNamespace(_commit_hash="fixture"),
+        state_dict=lambda: {"fixture_weight": torch.tensor([1.0])})
 
     def embed(self, x):
         mean = x.mean(dim=(1, 2, 3))
@@ -80,6 +81,32 @@ class GenerationTests(unittest.TestCase):
                 command.generate(self.args)
             self.assertEqual(attack_run.call_count, 1)
 
+    def test_changed_executed_weights_reject_resume_before_metadata_rewrite(self):
+        with patch.object(command, "model_state_hash", return_value="first-weights") as weights:
+            command.generate(self.args)
+            manifest = self.args.output / "manifest.json"
+            frozen = manifest.read_bytes()
+            png = (self.args.output / "adv-5-eps2.png").read_bytes()
+            weights.return_value = "different-weights"
+            with self.assertRaisesRegex(ValueError, "identity changed"):
+                command.generate(self.args)
+            self.assertEqual(manifest.read_bytes(), frozen)
+            self.assertEqual((self.args.output / "adv-5-eps2.png").read_bytes(), png)
+
+    def test_evaluation_identity_binds_both_model_and_processor_commits(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b", eps=2)
+        checkpoint = {"model_id": "fixture", "revision": "a" * 40,
+                      "processor_revision": "b" * 40}
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.models.resolve_model_revisions", return_value=checkpoint):
+            first = command.evaluation_config(args)
+            self.assertEqual(json.loads(first["provenance"])["checkpoint"], checkpoint)
+            for key in ("revision", "processor_revision"):
+                changed = {**checkpoint, key: "c" * 40}
+                with patch("src.models.resolve_model_revisions", return_value=changed):
+                    self.assertNotEqual(command.evaluation_config(args), first)
+
     def test_reloaded_png_budget_checked_even_with_matching_checksum(self):
         command.generate(self.args)
         path = self.args.output / "adv-5-eps2.png"
@@ -105,12 +132,16 @@ class GenerationTests(unittest.TestCase):
     def test_relative_eval_config_survives_checkout_relocation(self):
         command.generate(self.args)
         args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b", eps=2)
-        with patch.object(command, "ROOT", self.root):
+        checkpoint = {"model_id": "fixture", "revision": "a" * 40,
+                      "processor_revision": "b" * 40}
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.models.resolve_model_revisions", return_value=checkpoint):
             config = command.evaluation_config(args)
         moved = self.root / "relocated"
         shutil.copytree(self.args.output, moved / "artifacts/run")
         args.manifest = moved / "artifacts/run/manifest.json"
-        with patch.object(command, "ROOT", moved):
+        with patch.object(command, "ROOT", moved), \
+             patch("src.models.resolve_model_revisions", return_value=checkpoint):
             relocated = command.evaluation_config(args)
         self.assertEqual(config, relocated)
         self.assertEqual(config["subset"], "artifacts/run/manifest.json")
@@ -118,6 +149,15 @@ class GenerationTests(unittest.TestCase):
 
 
 class ProvenanceTests(unittest.TestCase):
+    def test_weight_hash_tracks_values_dtype_shape_and_bfloat16(self):
+        model = torch.nn.Linear(2, 2, bias=False).to(dtype=torch.bfloat16)
+        before = command.model_state_hash(model)
+        self.assertEqual(before, command.model_state_hash(model))
+        with torch.no_grad():
+            model.weight[0, 0] += 1
+        self.assertNotEqual(before, command.model_state_hash(model))
+        self.assertNotEqual(command.model_state_hash(model), command.model_state_hash(model.float()))
+
     def test_project_source_edits_change_identity_hashes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

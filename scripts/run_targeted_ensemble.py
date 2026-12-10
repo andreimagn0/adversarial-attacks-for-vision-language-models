@@ -66,6 +66,22 @@ def ensure_png(image, path):
     temporary.replace(path)
 
 
+def model_state_hash(model):
+    """Hash the actual loaded tensors, including open_clip tag-based weights.
+
+    Hash one CPU tensor at a time so a second full state copy never competes
+    with the resident encoders for memory. Dtype/shape/name are part of the hash.
+    """
+    import hashlib
+    result = hashlib.sha256()
+    for name, value in sorted(model.state_dict().items()):
+        tensor = value.detach().contiguous().cpu()
+        result.update(canonical({"name": name, "shape": list(tensor.shape),
+                                 "dtype": str(tensor.dtype)}).encode())
+        result.update(tensor.reshape(-1).view(torch.uint8).numpy().tobytes())
+    return result.hexdigest()
+
+
 def environment():
     packages = {}
     for name in ("torch", "torchvision", "transformers", "open-clip-torch", "pillow", "numpy"):
@@ -112,10 +128,24 @@ def generate(args):
     # edited source JPEG must never inherit diagnostics from a previous image.
     target_path = source_image(target, args.images_dir)
     image_paths = {e.question_id: source_image(e, args.images_dir) for e in selected}
+    # Resolve executed weights before accepting any cached pixels or metadata.
+    # open_clip tags need an actual state hash because they may not expose a
+    # Hugging Face commit. The hash also detects changed local weights.
+    torch.manual_seed(args.seed)
+    torch.set_num_threads(args.threads)
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    encoders, checkpoints = {}, {}
+    for name in args.surrogates:
+        surrogate = load_surrogate(name, device=device)
+        encoders[name] = surrogate.embed
+        checkpoints[name] = {**asdict(REGISTRY[name]),
+            "resolved_revision": getattr(getattr(surrogate.model, "config", None), "_commit_hash", None),
+            "weights_sha256": model_state_hash(surrogate.model)}
     identity = {"manifest_sha256": file_hash(args.manifest), "split": args.split,
                 "question_ids": [e.question_id for e in selected],
                 "target_question_id": target.question_id, "target_answer": args.target_answer,
-                "surrogates": args.surrogates, "eps_levels": args.eps,
+                "surrogates": args.surrogates, "checkpoints": checkpoints,
+                "eps_levels": args.eps,
                 "steps": args.steps, "seed": args.seed,
                 "step_size_rule": "2.5 * eps / steps", "random_start": False,
                 "target_source_sha256": file_hash(target_path),
@@ -128,17 +158,8 @@ def generate(args):
     metadata_path = args.output / "generation_metadata.json"
     if not metadata_path.exists():
         _atomic_json(metadata_path, environment())
-    torch.manual_seed(args.seed)
-    torch.set_num_threads(args.threads)
-    device = "cuda:0" if torch.cuda.is_available() else "cpu"
     target_pixels = pixels(target_path).to(device)
     ensure_png(target_pixels, args.output / "target.png")
-    encoders, checkpoints = {}, {}
-    for name in args.surrogates:
-        surrogate = load_surrogate(name, device=device)
-        encoders[name] = surrogate.embed
-        checkpoints[name] = {**asdict(REGISTRY[name]),
-            "resolved_revision": getattr(getattr(surrogate.model, "config", None), "_commit_hash", None)}
     targets = image_targets(encoders, target_pixels)
     records = []
     for example in selected:
@@ -189,6 +210,10 @@ def generate(args):
 
 
 def evaluation_config(args):
+    from src.models import resolve_model_revisions
+    checkpoint = resolve_model_revisions(args.model,
+        revision=getattr(args, "revision", None),
+        processor_revision=getattr(args, "processor_revision", None))
     manifest = json.loads(args.manifest.read_text())
     identity = manifest["identity"]
     if args.eps not in [0, *identity["eps_levels"]]:
@@ -205,17 +230,20 @@ def evaluation_config(args):
               "backend": "src.eval.ensemble_backend:create", "subset": subset,
               "seed": identity["seed"], "adaptive": False, "attack": attack,
               "defenses": [{"name": "none", "params": {}}],
-              "provenance": canonical({"source_sha256": source_hashes("evaluation")})}
+              "provenance": canonical({"source_sha256": source_hashes("evaluation"),
+                                       "checkpoint": checkpoint})}
 
 
 def evaluate(args):
     args.output = output_directory(args.output)
     config = evaluation_config(args)
     backend = EnsembleBackend(config)
-    count = run(config, backend, args.output, warmup=1)
+    count = run(config, backend, args.output, warmup=getattr(args, "warmup", 1))
     if backend.wrapper is not None:
         _atomic_json(args.output / "model.json", {"model": args.model,
-            "model_id": backend.wrapper.model_id, "resolved_revision": getattr(
+            "model_id": backend.wrapper.model_id,
+            "checkpoint": json.loads(config["provenance"])["checkpoint"],
+            "resolved_revision": getattr(
                 backend.wrapper.model.config, "_commit_hash", None), "environment": environment()})
     print(f"Wrote {count} new rows", flush=True)
 
@@ -241,6 +269,9 @@ def main():
     ev.add_argument("--manifest", type=Path, required=True)
     ev.add_argument("--model", choices=("qwen2.5-vl-3b", "llava-1.5-7b-4bit"), required=True)
     ev.add_argument("--eps", type=int, required=True)
+    ev.add_argument("--revision", help="HF model revision, resolved to an immutable commit")
+    ev.add_argument("--processor-revision", help="processor revision (defaults to model commit)")
+    ev.add_argument("--warmup", type=int, default=1)
     ev.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     (generate if args.command == "generate" else evaluate)(args)

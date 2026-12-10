@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import torch
 
@@ -57,6 +58,43 @@ class EnsembleBackendTests(unittest.TestCase):
         self.assertEqual(row["target"], "dog")
         self.assertEqual(run(self.config, backend, output), 0)
         self.assertEqual(wrapper.calls, 2)
+
+    def test_zero_warmup_loads_before_timer_and_complete_resume_never_loads(self):
+        config = copy.deepcopy(self.config)
+        checkpoint = {"model_id": "fixture", "revision": "a" * 40,
+                      "processor_revision": "b" * 40}
+        config["provenance"] = json.dumps({"checkpoint": checkpoint})
+        events = []
+        def load(*args, **kwargs):
+            events.append("load")
+            self.assertEqual(kwargs["revision"], "a" * 40)
+            self.assertEqual(kwargs["processor_revision"], "b" * 40)
+            return FakeWrapper()
+        def clock():
+            events.append("clock")
+            return float(len(events))
+        output = self.root / "zero-warmup"
+        with patch("src.models.load_model", side_effect=load) as loader:
+            backend = EnsembleBackend(config)
+            backend.device = "cpu"
+            self.assertEqual(run(config, backend, output, warmup=0, clock=clock), 1)
+            self.assertEqual(events, ["load", "clock", "clock"])
+            loader.reset_mock()
+            resumed = EnsembleBackend(config)
+            resumed.device = "cpu"
+            self.assertEqual(run(config, resumed, output, warmup=0, clock=clock), 0)
+            loader.assert_not_called()
+            self.assertIsNone(resumed.wrapper)
+
+    def test_unpinned_backend_revision_is_refused_before_loading(self):
+        config = copy.deepcopy(self.config)
+        config["provenance"] = json.dumps({"checkpoint": {
+            "revision": "main", "processor_revision": "b" * 40}})
+        backend = EnsembleBackend(config)
+        with patch("src.models.load_model") as loader:
+            with self.assertRaisesRegex(ValueError, "bind model and processor"):
+                backend.synchronize()
+            loader.assert_not_called()
 
     def test_clean_uses_identical_examples_but_no_target_score(self):
         config = copy.deepcopy(self.config)

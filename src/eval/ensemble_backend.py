@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import torch
@@ -98,15 +99,31 @@ class EnsembleBackend:
     def load_png(self, path):
         return load_png(path).unsqueeze(0)
 
+    def _ensure_wrapper(self):
+        if self.wrapper is None:
+            from src.models import load_model
+            try:
+                checkpoint = json.loads(self.config["provenance"])["checkpoint"]
+                if not all(isinstance(checkpoint[key], str)
+                           and re.fullmatch(r"[0-9a-f]{40}", checkpoint[key])
+                           for key in ("revision", "processor_revision")):
+                    raise ValueError("checkpoint revisions must be immutable commits")
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ValueError("evaluation provenance must bind model and processor revisions") from exc
+            self.wrapper = load_model(self.config["model"], device=self.device,
+                seed=self.config["seed"], revision=checkpoint["revision"],
+                processor_revision=checkpoint["processor_revision"])
+
     def synchronize(self):
+        # The runner calls this before starting its inference timer. Lazy-load
+        # here so --warmup 0 still excludes checkpoint download/loading. Fully
+        # completed resumes never synchronize, and therefore never load weights.
+        self._ensure_wrapper()
         if self.device.startswith("cuda"):
             torch.cuda.synchronize(self.device)
 
     def predict(self, image, example, defense, seed):
-        if self.wrapper is None:
-            from src.models import load_model
-            self.wrapper = load_model(self.config["model"], device=self.device,
-                                      seed=self.config["seed"])
+        self._ensure_wrapper()
         # Wrapper decoding is greedy; fork RNG keeps warmups/resume isolated.
         devices = [0] if self.device.startswith("cuda") else []
         with torch.random.fork_rng(devices=devices):
