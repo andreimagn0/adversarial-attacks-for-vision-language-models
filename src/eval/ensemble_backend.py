@@ -21,12 +21,6 @@ def file_hash(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def pixels(path):
-    from src.models.preprocess import canonicalize
-    with Image.open(path) as image:
-        return canonicalize(image).float().div(255).unsqueeze(0)
-
-
 def validate_pixels(image, clean, eps):
     if image.shape != clean.shape or not torch.isfinite(image).all():
         raise ValueError("PNG shape or finite-pixel contract failed")
@@ -43,6 +37,8 @@ class EnsembleBackend:
     def __init__(self, config, *, wrapper=None):
         self.config = config
         self.manifest_path = Path(config["subset"])
+        if not self.manifest_path.is_absolute():
+            self.manifest_path = Path(__file__).resolve().parents[2] / self.manifest_path
         self.manifest = json.loads(self.manifest_path.read_text())
         self.root = self.manifest_path.parent
         self.wrapper = wrapper

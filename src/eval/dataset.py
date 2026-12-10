@@ -17,7 +17,7 @@ VQA_VAL_QUESTIONS_URL = (
 VQA_VAL_ANNOTATIONS_URL = (
     "https://s3.amazonaws.com/cvmlp/vqa/mscoco/vqa/v2_Annotations_Val_mscoco.zip"
 )
-COCO_VAL2014_BASE_URL = "http://images.cocodataset.org/val2014"
+COCO_VAL2014_BASE_URL = "https://s3.amazonaws.com/images.cocodataset.org/val2014"
 
 
 @dataclass(frozen=True)
@@ -177,7 +177,11 @@ def download_subset_images(
         url = coco_val2014_url(ex.image_id)
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             data = resp.read()
-        dest.write_bytes(data)
+        temporary = dest.with_suffix(".download")
+        temporary.write_bytes(data)
+        with Image.open(temporary) as image:
+            image.verify()
+        temporary.replace(dest)
         downloaded += 1
     return downloaded, skipped
 

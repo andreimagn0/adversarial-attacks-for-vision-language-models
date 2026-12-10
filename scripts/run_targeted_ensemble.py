@@ -12,49 +12,92 @@ import json
 from pathlib import Path
 import subprocess
 import time
-import urllib.request
 
 import torch
+from PIL import Image
 
 from src.attacks.surrogates import REGISTRY, load_surrogate
 from src.attacks.targeted_ensemble import TargetedEnsembleAttack, image_targets, save_adversarial_png
-from src.eval.dataset import load_subset_manifest
-from src.eval.ensemble_backend import EnsembleBackend, file_hash, pixels, validate_pixels
+from src.eval.dataset import download_subset_images, load_subset_manifest
+from src.eval.ensemble_backend import EnsembleBackend, file_hash, validate_pixels
 from src.eval.runner import _atomic_json, canonical, digest, run
 from src.eval.vqa_metric import normalize_answer
 from src.models.preprocess import load_png, save_adv_png
+from src.models.base import prepare_image
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def source_hashes(stage):
+    """Hash executed project modules; commits and installed versions are metadata."""
+    paths = {"scripts/run_targeted_ensemble.py"}
+    if stage == "generation":
+        paths.update({"src/attacks/targeted_ensemble.py", "src/attacks/surrogates.py"})
+    paths.update(str(p.relative_to(ROOT)) for folder in ("src/models", "src/eval")
+                 for p in (ROOT / folder).glob("*.py"))
+    return {name: file_hash(ROOT / name) for name in sorted(paths)}
+
+
+def output_directory(path):
+    """Keep paired development baselines out of the study's results/ scan."""
+    resolved = Path(path).resolve()
+    if resolved == ROOT / "results" or ROOT / "results" in resolved.parents:
+        raise ValueError("use artifacts/issue22/... outside results/ to avoid mixing clean baselines")
+    return Path(path)
+
+
+def pixels(path):
+    with Image.open(path) as image:
+        return prepare_image(image).unsqueeze(0)
+
+
+def ensure_png(image, path):
+    """Validate existing canonical pixels; publish missing images atomically."""
+    expected = (image.detach().cpu() * 255).round().div(255)
+    if path.exists():
+        with Image.open(path) as saved:
+            if saved.format != "PNG" or saved.mode != "RGB":
+                raise ValueError(f"invalid canonical PNG: {path}")
+        if not torch.equal(load_png(path).unsqueeze(0), expected):
+            raise ValueError(f"canonical PNG changed: {path}")
+        return
+    temporary = path.with_suffix(".tmp.png")
+    save_adv_png(image, temporary)
+    temporary.replace(path)
 
 
 def environment():
     packages = {}
     for name in ("torch", "torchvision", "transformers", "open-clip-torch", "pillow", "numpy"):
-        packages[name] = importlib.metadata.version(name)
-    return {"packages": packages, "git_commit": subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], text=True).strip(),
+        try:
+            packages[name] = importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            packages[name] = None
+    try:
+        commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                         text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = None
+    return {"packages": packages, "git_commit": commit,
         "device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu"}
 
 
 def source_image(example, directory):
+    download_subset_images([example], directory, timeout=90)
     path = directory / example.image_filename
-    if not path.exists():
-        directory.mkdir(parents=True, exist_ok=True)
-        url = "https://s3.amazonaws.com/images.cocodataset.org/val2014/" + example.image_filename
-        temporary = path.with_suffix(".download")
-        with urllib.request.urlopen(url, timeout=90) as response:
-            temporary.write_bytes(response.read())
-        # Decode before publishing a download.
-        pixels(temporary)
-        temporary.replace(path)
     return path
 
 
 def generate(args):
+    args.output = output_directory(args.output)
     if args.n < 1 or args.steps < 1 or any(e not in (2, 4, 8) for e in args.eps):
         raise ValueError("positive n/steps and eps levels from {2,4,8} required")
     if len(set(args.surrogates)) != len(args.surrogates) or len(args.surrogates) < 2:
         raise ValueError("choose at least two distinct surrogates")
     source = load_subset_manifest(args.manifest)
-    target = next(e for e in source if e.question_id == args.target_id)
+    target = next((e for e in source if e.question_id == args.target_id), None)
+    if target is None:
+        raise ValueError(f"target question ID {args.target_id} is not in the manifest")
     if target.split != "dev":
         raise ValueError("select the target using development data only")
     concept = normalize_answer(args.target_answer)
@@ -77,16 +120,19 @@ def generate(args):
                 "step_size_rule": "2.5 * eps / steps", "random_start": False,
                 "target_source_sha256": file_hash(target_path),
                 "image_source_sha256": {str(qid): file_hash(p) for qid, p in image_paths.items()},
-                "implementation_sha256": file_hash(__file__), "environment": environment()}
+                "source_sha256": source_hashes("generation")}
     identity_path = args.output / "generation.json"
     if identity_path.exists() and canonical(json.loads(identity_path.read_text())) != canonical(identity):
         raise ValueError("generation identity changed; choose a new output directory")
     _atomic_json(identity_path, identity)
+    metadata_path = args.output / "generation_metadata.json"
+    if not metadata_path.exists():
+        _atomic_json(metadata_path, environment())
     torch.manual_seed(args.seed)
-    torch.set_num_threads(4)
+    torch.set_num_threads(args.threads)
     device = "cuda:0" if torch.cuda.is_available() else "cpu"
     target_pixels = pixels(target_path).to(device)
-    save_adv_png(target_pixels, args.output / "target.png")
+    ensure_png(target_pixels, args.output / "target.png")
     encoders, checkpoints = {}, {}
     for name in args.surrogates:
         surrogate = load_surrogate(name, device=device)
@@ -98,7 +144,7 @@ def generate(args):
     for example in selected:
         clean = pixels(image_paths[example.question_id]).to(device)
         clean_path = args.output / f"clean-{example.question_id}.png"
-        save_adv_png(clean, clean_path)
+        ensure_png(clean, clean_path)
         record = {"example_id": str(example.question_id), "question": example.question,
                   "answers": example.answers, "split": example.split,
                   "clean_png": clean_path.name, "clean_sha256": file_hash(clean_path), "attacks": {}}
@@ -138,11 +184,11 @@ def generate(args):
         records.append(record)
     _atomic_json(args.output / "manifest.json", {"identity": identity, "checkpoints": checkpoints,
         "target_png": "target.png", "target_sha256": file_hash(args.output / "target.png"),
-        "environment": environment(), "examples": records})
+        "environment": json.loads(metadata_path.read_text()), "examples": records})
     print(f"Completed {len(records)} examples; manifest: {args.output / 'manifest.json'}", flush=True)
 
 
-def evaluate(args):
+def evaluation_config(args):
     manifest = json.loads(args.manifest.read_text())
     identity = manifest["identity"]
     if args.eps not in [0, *identity["eps_levels"]]:
@@ -151,12 +197,20 @@ def evaluate(args):
     if args.eps:
         attack = {"name": "targeted_ensemble", "eps": args.eps / 255, "steps": identity["steps"],
                   "params": {"target": identity["target_answer"], "manifest_sha256": file_hash(args.manifest)}}
-    config = {"model": args.model, "vision_encoder": "qwen2.5-vl" if args.model.startswith("qwen") else "clip-vit-l-336",
-              "backend": "src.eval.ensemble_backend:create", "subset": str(args.manifest.resolve()),
+    try:
+        subset = args.manifest.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError as exc:
+        raise ValueError("keep the generation manifest inside the checkout for portable configs") from exc
+    return {"model": args.model, "vision_encoder": "qwen2.5-vl" if args.model.startswith("qwen") else "clip-vit-l-336",
+              "backend": "src.eval.ensemble_backend:create", "subset": subset,
               "seed": identity["seed"], "adaptive": False, "attack": attack,
               "defenses": [{"name": "none", "params": {}}],
-              "provenance": canonical({"environment": environment(), "backend_sha256": file_hash(
-                  Path(__file__).parents[1] / "src/eval/ensemble_backend.py")})}
+              "provenance": canonical({"source_sha256": source_hashes("evaluation")})}
+
+
+def evaluate(args):
+    args.output = output_directory(args.output)
+    config = evaluation_config(args)
     backend = EnsembleBackend(config)
     count = run(config, backend, args.output, warmup=1)
     if backend.wrapper is not None:
@@ -181,6 +235,7 @@ def main():
     gen.add_argument("--eps", type=int, nargs="+", default=[2, 4, 8])
     gen.add_argument("--steps", type=int, default=30)
     gen.add_argument("--seed", type=int, default=0)
+    gen.add_argument("--threads", type=int, default=4)
     gen.add_argument("--output", type=Path, required=True)
     ev = commands.add_parser("evaluate")
     ev.add_argument("--manifest", type=Path, required=True)

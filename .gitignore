@@ -11,6 +11,7 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Data and results
+artifacts/
 data/*
 results/*
 checkpoints/

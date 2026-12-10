@@ -30,19 +30,23 @@ seconds per image/budget, excluding downloads, diagnostics and PNG encoding.
 
 ## Transfer results
 
-| Model | Clean accuracy | 2/255 accuracy | 4/255 accuracy | 8/255 accuracy | Targeted success at each budget |
+| Model | Clean accuracy | 2/255 accuracy | 4/255 accuracy | 8/255 accuracy | Untargeted ASR at each budget |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Qwen2.5-VL-3B bf16 | 89% | 89% | 89% | 89% | 0/10 |
-| LLaVA-1.5-7B 4-bit | 86% | 80% | 83% | 83% | 0/10 |
+| Qwen2.5-VL-3B bf16 | 89% | 89% | 89% | 89% | 0/8 |
+| LLaVA-1.5-7B 4-bit | 86% | 80% | 83% | 83% | 0/8 |
 
-These are mean soft VQA accuracies over the same ten question IDs. The shared
-aggregator excludes already-on-target clean predictions; both denominators
-remain ten. There were 80 durable result rows: two models, four conditions, ten
+These are mean soft VQA accuracies over the same ten question IDs. Untargeted ASR uses the eight clean-perfect examples per model and is zero at
+every budget; the LLaVA accuracy decrease reflects partial-credit changes.
+The raw literal target-match count is zero out of ten, a lower-bound diagnostic
+for this mixed-question sample, not a valid targeted-transfer effectiveness estimate. There were 80 durable result rows: two models, four conditions, ten
 examples. Every condition was repeated and printed `Wrote 0 new rows`.
 
-The surrogate objective works, but these runs show **no targeted answer
-transfer**. Several questions ask for counts, colors or yes/no answers, which
-limits the interpretation of a single animal target. The method is the ticket's
+The surrogate objective works. The selected questions ask for counts, colors,
+time, actions or yes/no answers; none can sensibly be answered with the target
+`dog`. Consequently, the zero literal target matches do **not** establish that
+targeted transfer fails. This run supports similarity and untargeted-ASR
+validation only; a targeted-ASR study needs compatible questions selected in
+advance. The method is the ticket's
 simplified cosine objective, not Hu et al.'s full contrastive method. No paper
 success rate or held-out performance is claimed.
 
@@ -68,3 +72,12 @@ locally under Final Project/Validation/Ticket_22_23_24_2026-12-08.
 
 For reproduction commands and scope, see `targeted_ensemble_experiments.md`.
 Final held-out experiments and defense-grid results remain separate study work.
+
+## Review follow-up
+
+The implementation now keeps commit/package metadata outside identity, hashes
+executed project modules, uses repository-relative manifest paths, protects
+`results/` against baseline collisions, reuses canonical PNGs atomically, and
+uses the shared image preparation/download helpers. The numerical results above
+are the original frozen development run; they have not been relabeled as new
+measurements of the revised integration.
