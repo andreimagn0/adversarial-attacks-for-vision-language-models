@@ -189,6 +189,15 @@ class RunAttackTests(unittest.TestCase):
         losses = (self.out / "losses" / "pgd_eps8.ndjson").read_text().splitlines()
         self.assertEqual([len(json.loads(line)["losses"]) for line in losses], [20] * 3)
 
+    def test_refuses_an_attack_with_a_defense(self):
+        # Its rows would be logged as undefended and overwrite pgd_eps8.
+        from src.attacks import BPDAPGD
+        from src.defenses import JPEGDefense
+
+        with self.assertRaisesRegex(ValueError, "defense"):
+            self.run_all(self.vlm(), attack=BPDAPGD, defense=JPEGDefense(quality=75))
+        self.assertFalse((self.out / "pgd_eps8.jsonl").exists())
+
     def test_pgd_resume_reproduces_the_images(self):
         # A zero gradient leaves each PNG at its random start, so a start that
         # depended on the examples run before it would show up here.

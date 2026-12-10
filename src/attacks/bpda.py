@@ -1,13 +1,26 @@
-"""Backward Pass Differentiable Approximation (BPDA) wrapper (Athalye et al., 2018)."""
+"""Backward Pass Differentiable Approximation (BPDA) wrapper (Athalye et al., 2018).
+
+JPEG compression and bit-depth reduction return detached pixels, so a plain
+gradient attack cannot see through them. BPDA runs the real defense in the
+forward pass and treats it as the identity in the backward pass.
+
+``BPDAPGD`` is :class:`src.attacks.PGD` with a ``BPDADefense`` inside the loop;
+it is the adaptive attack for #27. Its ``name`` stays ``"pgd"``: result rows
+tell adaptive runs apart by ``adaptive=True`` and the defense fields, which the
+#24 runner fills in from its config.
+"""
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 import torch
 from torch import Tensor
 
 from src.defenses.base import Defense, _validate_image_batch
+
+from .attack import describe_defense
+from .pgd import DEFAULT_STEPS, PGD
 
 
 class _BPDAStraightThrough(torch.autograd.Function):
@@ -36,7 +49,7 @@ class BPDADefense:
     Forward pass executes ``self.defense.defend(x)`` exactly; backward pass
     propagates gradients unchanged (identity Jacobian approximation). Pass an
     instance as ``defense=BPDADefense(...)`` into :class:`src.attacks.PGD` (or
-    :func:`src.attacks.loss_fn`) for adaptive BPDA-PGD attacks.
+    :func:`src.attacks.loss_fn`), or use :class:`BPDAPGD`.
     """
 
     def __init__(self, defense: Defense) -> None:
@@ -50,3 +63,34 @@ class BPDADefense:
 
     def __call__(self, x: Tensor) -> Tensor:
         return self.defend(x)
+
+    def describe(self) -> dict[str, Any]:
+        """The wrapped defense's description, marked as BPDA (for ``Attack.config``)."""
+        return {**describe_defense(self.defense), "gradient": "bpda"}
+
+
+class BPDAPGD(PGD):
+    """PGD through a non-differentiable defense via BPDA (#27).
+
+    Same loop, step schedule and random start as :class:`PGD`; the only change
+    is that ``loss_fn`` sees ``BPDADefense(defense)(x)``. Pass the raw defense,
+    e.g. ``BPDAPGD(vlm, eps=8/255, steps=10, defense=JPEGDefense(75), seed=0)``.
+    """
+
+    def __init__(
+        self,
+        vlm: Any,
+        eps: float,
+        alpha: Optional[float] = None,
+        steps: int = DEFAULT_STEPS,
+        mode: str = "untargeted",
+        seed: int = 0,
+        *,
+        defense: Defense,
+    ) -> None:
+        if isinstance(defense, BPDADefense):
+            raise TypeError("pass the raw defense; BPDAPGD wraps it in BPDADefense")
+        super().__init__(
+            vlm, eps, alpha=alpha, steps=steps, mode=mode, seed=seed,
+            defense=BPDADefense(defense),
+        )

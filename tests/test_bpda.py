@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import torch
 
-from src.attacks import BPDADefense, PGD, bpda_apply
-from src.defenses import BitDepthDefense, JPEGDefense
+from src.attacks import BPDADefense, BPDAPGD, PGD, bpda_apply
+from src.defenses import BitDepthDefense, GaussianBlurDefense, JPEGDefense
 
 
 class _DummyVLM:
@@ -72,6 +72,32 @@ class BPDATests(unittest.TestCase):
     def test_validation_rejects_invalid_defense(self):
         with self.assertRaises(TypeError):
             BPDADefense(object())
+
+    def test_bpda_pgd_wraps_the_raw_defense(self):
+        jpeg = JPEGDefense(quality=75)
+        attack = BPDAPGD(_DummyVLM(), eps=8 / 255, steps=10, seed=3, defense=jpeg)
+        self.assertIsInstance(attack, PGD)
+        self.assertIsInstance(attack.defense, BPDADefense)
+        self.assertIs(attack.defense.defense, jpeg)
+        self.assertEqual((attack.name, attack.steps, attack.seed), ("pgd", 10, 3))
+        with self.assertRaises(TypeError):
+            BPDAPGD(_DummyVLM(), eps=8 / 255, defense=BPDADefense(jpeg))
+        with self.assertRaises(TypeError):
+            BPDAPGD(_DummyVLM(), eps=8 / 255)  # defense is required
+
+    def test_config_records_the_defense(self):
+        self.assertNotIn("defense", PGD(_DummyVLM(), eps=8 / 255).config()["params"])
+        cases = (
+            (BPDAPGD(_DummyVLM(), eps=8 / 255, defense=JPEGDefense(quality=50)),
+             {"name": "JPEGDefense", "params": {"quality": 50}, "gradient": "bpda"}),
+            (BPDAPGD(_DummyVLM(), eps=8 / 255, defense=BitDepthDefense(bits=3)),
+             {"name": "BitDepthDefense", "params": {"bits": 3}, "gradient": "bpda"}),
+            (PGD(_DummyVLM(), eps=8 / 255, defense=GaussianBlurDefense(sigma=1.5)),
+             {"name": "GaussianBlurDefense", "params": {"sigma": 1.5, "kernel_size": 11}}),
+        )
+        for attack, expected in cases:
+            with self.subTest(defense=expected["name"]):
+                self.assertEqual(attack.config()["params"]["defense"], expected)
 
 
 if __name__ == "__main__":

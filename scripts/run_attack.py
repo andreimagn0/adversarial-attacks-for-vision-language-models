@@ -74,7 +74,17 @@ def attack_condition(attack: Attack, seed: int) -> dict[str, Any]:
 
     Targeted runs get their own attack name: the aggregator does not group by
     mode, so sharing a name would mix the two.
+
+    Rows here are always logged as undefended and non-adaptive, so an attack
+    built with a ``defense`` is refused: its rows and PNGs would land in the
+    same files as the plain attack. Defended and adaptive runs go through the
+    #24 runner (``src.eval.runner``), which records the defense fields.
     """
+    if getattr(attack, "defense", None) is not None:
+        raise ValueError(
+            f"{type(attack).__name__} has a defense; run_attack logs defense='none', "
+            "adaptive=False. Use the #24 runner for defended or adaptive attacks."
+        )
     targeted = attack.mode == "targeted"
     return {
         **clean_condition(seed),

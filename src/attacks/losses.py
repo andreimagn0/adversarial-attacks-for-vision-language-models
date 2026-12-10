@@ -217,7 +217,9 @@ def loss_fn(
             (``"untargeted"``) or the target string (``"targeted"``).
         mode: ``"untargeted"`` or ``"targeted"``; see the module docstring.
         defense: optional callable ``(1,3,H,W) -> (1,3,H,W)`` applied in ``[0,1]``
-            pixel space before :func:`to_qwen_inputs` (e.g., ``BPDADefense``).
+            pixel space before :func:`to_qwen_inputs`. Its output must keep a
+            gradient path to ``x``: wrap defenses that detach (JPEG, bit depth)
+            in :class:`src.attacks.bpda.BPDADefense`.
 
     Returns:
         ``(loss, grad)``: ``loss`` is a Python float, ``+CE`` (untargeted) or
@@ -231,15 +233,28 @@ def loss_fn(
     already on, it must be non-reentrant, or ``torch.autograd.grad`` fails.
 
     Raises ``ValueError``/``TypeError`` on invalid arguments, on a tokenizer
-    boundary mismatch, or if the processor's image grid or image placeholder
-    count does not match ``x``.
+    boundary mismatch, if the processor's image grid or image placeholder
+    count does not match ``x``, or if ``defense`` changes the image shape or
+    cuts the gradient path to ``x``.
     """
     _check_arguments(model, x, answer, mode)
     height, width = x.shape[-2:]
     image_processor = processor.image_processor
 
     with torch.enable_grad():
-        model_in = defense(x) if defense is not None else x
+        model_in = x
+        if defense is not None:
+            model_in = defense(x)
+            if not isinstance(model_in, Tensor) or model_in.shape != x.shape:
+                raise ValueError(
+                    f"defense {type(defense).__name__} must return a tensor of "
+                    f"shape {tuple(x.shape)}"
+                )
+            if not model_in.requires_grad:
+                raise ValueError(
+                    f"defense {type(defense).__name__} cut the gradient path to x; "
+                    "wrap non-differentiable defenses (JPEG, bit depth) in BPDADefense"
+                )
         pixel_values, grid_thw = to_qwen_inputs(
             model_in, image_processor.image_mean, image_processor.image_std
         )

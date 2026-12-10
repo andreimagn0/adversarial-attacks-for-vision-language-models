@@ -38,6 +38,30 @@ from torch import Tensor
 from .losses import MODES, TARGET_STRING, loss_fn, untargeted_label
 
 
+def describe_defense(defense: Any) -> dict[str, Any]:
+    """JSON-ready ``{"name", "params"}`` for a defense, for :meth:`Attack.config`.
+
+    Uses the defense's own ``describe()`` if it has one (wrappers such as
+    ``BPDADefense`` do); otherwise its class name and public scalar attributes,
+    e.g. ``{"name": "JPEGDefense", "params": {"quality": 75}}``.
+    """
+    describe = getattr(defense, "describe", None)
+    if callable(describe):
+        return describe()
+    params: dict[str, Any] = {}
+    for key, value in getattr(defense, "__dict__", {}).items():
+        if key.startswith("_"):
+            continue
+        if isinstance(value, tuple):
+            value = list(value)
+        if isinstance(value, (bool, int, float, str)) or (
+            isinstance(value, list)
+            and all(isinstance(v, (bool, int, float, str)) for v in value)
+        ):
+            params[key] = value
+    return {"name": type(defense).__name__, "params": params}
+
+
 class Attack(ABC):
     """Base class: shared parameters, gradient, projection and logging.
 
@@ -48,6 +72,10 @@ class Attack(ABC):
         alpha: step size in the same units. Defaults to ``eps`` (one full step).
         steps: number of gradient steps, at least 1.
         mode: ``"untargeted"`` or ``"targeted"``.
+        defense: optional callable applied to the image inside :func:`loss_fn`,
+            before the model's preprocessing. It must keep a gradient path to
+            the image: wrap JPEG or bit-depth reduction in
+            :class:`src.attacks.bpda.BPDADefense`. Recorded in :meth:`config`.
 
     Subclasses set ``name`` (the ``attack`` value in the results JSONL) and
     implement :meth:`run`. After each ``run``, ``losses`` holds the objective
@@ -109,11 +137,14 @@ class Attack(ABC):
 
     def config(self) -> dict[str, Any]:
         """``{name, eps, steps, params}``, as the experiment runner (#24) expects."""
+        params: dict[str, Any] = {"alpha": self.alpha, "mode": self.mode}
+        if self.defense is not None:
+            params["defense"] = describe_defense(self.defense)
         return {
             "name": self.name,
             "eps": self.eps,
             "steps": self.steps,
-            "params": {"alpha": self.alpha, "mode": self.mode},
+            "params": params,
         }
 
     # Helpers for subclasses -------------------------------------------------

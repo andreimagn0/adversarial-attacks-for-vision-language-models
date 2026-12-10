@@ -260,16 +260,37 @@ class TestUntargetedLabel(unittest.TestCase):
 
         vlm = StubVLM("Dog.")
         x = _image()
-        defense = BPDADefense(BitDepthDefense(bits=4))
-        loss_raw, _ = loss_fn(vlm.model, StubProcessor(), x, "What is it?", "Dog.", "untargeted")
+        raw = BitDepthDefense(bits=4)
+        loss_fn(vlm.model, StubProcessor(), x, "What is it?", "Dog.", "untargeted")
         pv_raw = vlm.model.seen["pixel_values"].clone()
         loss_def, grad_def = loss_fn(
-            vlm.model, StubProcessor(), x, "What is it?", "Dog.", "untargeted", defense=defense
+            vlm.model, StubProcessor(), x, "What is it?", "Dog.", "untargeted",
+            defense=BPDADefense(raw),
         )
-        pv_def = vlm.model.seen["pixel_values"]
-        self.assertFalse(torch.equal(pv_raw, pv_def))
-        self.assertGreater(loss_def, 0)
+        self.assertFalse(torch.equal(pv_raw, vlm.model.seen["pixel_values"]))
+
+        # Identity backward: the BPDA gradient at x is the plain gradient taken
+        # at the defended image.
+        x_def = raw.defend(x).requires_grad_(True)
+        loss_ref, grad_ref = loss_fn(
+            vlm.model, StubProcessor(), x_def, "What is it?", "Dog.", "untargeted"
+        )
+        self.assertEqual(loss_def, loss_ref)
         self.assertGreater(grad_def.abs().sum().item(), 0)
+        torch.testing.assert_close(grad_def, grad_ref, rtol=0, atol=0)
+
+    def test_loss_fn_rejects_defense_without_gradient_or_wrong_shape(self):
+        from src.defenses import BitDepthDefense, JPEGDefense
+
+        vlm = StubVLM("Dog.")
+        for defense in (JPEGDefense(quality=75), BitDepthDefense(bits=4)):
+            with self.subTest(defense=type(defense).__name__):
+                with self.assertRaisesRegex(ValueError, "BPDADefense"):
+                    loss_fn(vlm.model, StubProcessor(), _image(), "What is it?", "Dog.",
+                            "untargeted", defense=defense)
+        with self.assertRaisesRegex(ValueError, "shape"):
+            loss_fn(vlm.model, StubProcessor(), _image(), "What is it?", "Dog.",
+                    "untargeted", defense=lambda x: x[..., :28, :28])
 
 
 class TestLabelMasking(unittest.TestCase):
