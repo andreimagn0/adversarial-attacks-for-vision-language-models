@@ -31,7 +31,9 @@ class PlotASRTests(unittest.TestCase):
 
     def series(self, *rows):
         write_summary_csv(rows, self.csv)
-        return plot_asr.load_series(self.csv)
+        model, series = plot_asr.load_series(self.csv)
+        self.assertEqual(model, "qwen2.5-vl-3b")
+        return series
 
     def test_one_sorted_line_per_attack(self):
         series = self.series(
@@ -58,6 +60,16 @@ class PlotASRTests(unittest.TestCase):
             with self.subTest(change=change):
                 with self.assertRaisesRegex(ValueError, "two rows"):
                     self.series(_row("pgd", 8), _row("pgd", 8, **change))
+
+    def test_refuses_points_from_two_models(self):
+        write_summary_csv([_row("pgd", 8), _row("pgd", 4, model="llava-1.5-7b-4bit")], self.csv)
+        with self.assertRaisesRegex(ValueError, "more than one model"):
+            plot_asr.load_series(self.csv)
+
+    def test_returns_the_model_for_the_title(self):
+        write_summary_csv([_row("pgd", 8, model="llava-1.5-7b-4bit")], self.csv)
+        model, _ = plot_asr.load_series(self.csv)
+        self.assertEqual(model, "llava-1.5-7b-4bit")
 
     def test_refuses_unfinished_or_mismatched_runs(self):
         for change in ({"n_examples": 37}, {"untargeted_asr_denom": 20}):
