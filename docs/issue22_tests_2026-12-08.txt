@@ -1,0 +1,146 @@
+test_changed_attack_pixels_fail_even_inside_budget (tests.test_ensemble_backend.EnsembleBackendTests.test_changed_attack_pixels_fail_even_inside_budget) ... ok
+test_clean_uses_identical_examples_but_no_target_score (tests.test_ensemble_backend.EnsembleBackendTests.test_clean_uses_identical_examples_but_no_target_score) ... ok
+test_modified_manifest_or_wrong_budget_is_rejected (tests.test_ensemble_backend.EnsembleBackendTests.test_modified_manifest_or_wrong_budget_is_rejected) ... ok
+test_saved_attack_scores_target_and_resume_does_no_inference (tests.test_ensemble_backend.EnsembleBackendTests.test_saved_attack_scores_target_and_resume_does_no_inference) ... ok
+test_bad_images_features_and_broken_gradients (tests.test_targeted_ensemble.TargetedTests.test_bad_images_features_and_broken_gradients) ... ok
+test_batch_and_broadcast_targets (tests.test_targeted_ensemble.TargetedTests.test_batch_and_broadcast_targets) ... ok
+test_dtypes_and_noncontiguous_images (tests.test_targeted_ensemble.TargetedTests.test_dtypes_and_noncontiguous_images) ... ok
+test_image_encoder_cannot_collapse_batch (tests.test_targeted_ensemble.TargetedTests.test_image_encoder_cannot_collapse_batch) ... ok
+test_invalid_configuration (tests.test_targeted_ensemble.TargetedTests.test_invalid_configuration) ... ok
+test_no_input_target_parameter_or_grad_mutations (tests.test_targeted_ensemble.TargetedTests.test_no_input_target_parameter_or_grad_mutations) ... ok
+test_png_reprojects_rounding_and_rejects_impossible_budget (tests.test_targeted_ensemble.TargetedTests.test_png_reprojects_rounding_and_rejects_impossible_budget) ... ok
+test_png_returns_decoded_pixels_when_quantization_changes_them (tests.test_targeted_ensemble.TargetedTests.test_png_returns_decoded_pixels_when_quantization_changes_them) ... ok
+test_png_round_trip_preserves_budget_and_exact_saved_pixels (tests.test_targeted_ensemble.TargetedTests.test_png_round_trip_preserves_budget_and_exact_saved_pixels) ... ok
+test_png_uses_valid_levels_near_off_grid_float64_bounds (tests.test_targeted_ensemble.TargetedTests.test_png_uses_valid_levels_near_off_grid_float64_bounds) ... ok
+test_projection_and_pixel_bounds_at_every_encoder_call (tests.test_targeted_ensemble.TargetedTests.test_projection_and_pixel_bounds_at_every_encoder_call) ... ok
+test_step_averages_both_surrogate_gradients (tests.test_targeted_ensemble.TargetedTests.test_step_averages_both_surrogate_gradients) ... ok
+test_target_similarity_increases_in_each_encoder_space (tests.test_targeted_ensemble.TargetedTests.test_target_similarity_increases_in_each_encoder_space) ... ok
+test_zero_budget_returns_independent_unchanged_copy (tests.test_targeted_ensemble.TargetedTests.test_zero_budget_returns_independent_unchanged_copy) ... ok
+
+----------------------------------------------------------------------
+Ran 18 tests in 5.019s
+
+OK
+
+Full suite ending:
+test_step_averages_both_surrogate_gradients (test_targeted_ensemble.TargetedTests.test_step_averages_both_surrogate_gradients) ... ok
+test_target_similarity_increases_in_each_encoder_space (test_targeted_ensemble.TargetedTests.test_target_similarity_increases_in_each_encoder_space) ... ok
+test_zero_budget_returns_independent_unchanged_copy (test_targeted_ensemble.TargetedTests.test_zero_budget_returns_independent_unchanged_copy) ... ok
+test_majority_answer_scores_best (test_vqa_metric.ManifestSanityTests.test_majority_answer_scores_best) ... ok
+test_article_inside_word_kept (test_vqa_metric.NormalizeAnswerTests.test_article_inside_word_kept) ... ok
+test_articles_removed (test_vqa_metric.NormalizeAnswerTests.test_articles_removed) ... ok
+test_collapses_whitespace (test_vqa_metric.NormalizeAnswerTests.test_collapses_whitespace) ... ok
+test_contractions (test_vqa_metric.NormalizeAnswerTests.test_contractions) ... ok
+test_decimal_kept (test_vqa_metric.NormalizeAnswerTests.test_decimal_kept) ... ok
+test_empty_string (test_vqa_metric.NormalizeAnswerTests.test_empty_string) ... ok
+test_hyphen_joins_words (test_vqa_metric.NormalizeAnswerTests.test_hyphen_joins_words) ... ok
+test_lowercase_and_strip (test_vqa_metric.NormalizeAnswerTests.test_lowercase_and_strip) ... ok
+test_number_words (test_vqa_metric.NormalizeAnswerTests.test_number_words) ... ok
+test_punctuation_next_to_space_removed (test_vqa_metric.NormalizeAnswerTests.test_punctuation_next_to_space_removed) ... ok
+test_question_mark (test_vqa_metric.NormalizeAnswerTests.test_question_mark) ... ok
+test_thousands_comma (test_vqa_metric.NormalizeAnswerTests.test_thousands_comma) ... ok
+test_trailing_period (test_vqa_metric.NormalizeAnswerTests.test_trailing_period) ... ok
+test_answers_are_normalized (test_vqa_metric.VQAAccuracyTests.test_answers_are_normalized) ... ok
+test_decimal_not_collapsed (test_vqa_metric.VQAAccuracyTests.test_decimal_not_collapsed) ... ok
+test_does_not_mutate_answers (test_vqa_metric.VQAAccuracyTests.test_does_not_mutate_answers) ... ok
+test_empty_answers_raises (test_vqa_metric.VQAAccuracyTests.test_empty_answers_raises) ... ok
+test_no_match (test_vqa_metric.VQAAccuracyTests.test_no_match) ... ok
+test_order_independent (test_vqa_metric.VQAAccuracyTests.test_order_independent) ... ok
+test_partial_matches_leave_one_out (test_vqa_metric.VQAAccuracyTests.test_partial_matches_leave_one_out) ... ok
+test_prediction_is_normalized (test_vqa_metric.VQAAccuracyTests.test_prediction_is_normalized) ... ok
+test_returns_python_float (test_vqa_metric.VQAAccuracyTests.test_returns_python_float) ... ok
+test_unanimous_match (test_vqa_metric.VQAAccuracyTests.test_unanimous_match) ... ok
+
+======================================================================
+FAIL: test_rows_have_schema_fields_and_clean_values (test_clean_baseline.RunCleanBaselineTests.test_rows_have_schema_fields_and_clean_values)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/jovyan/vlm-ticket-completion/tests/test_clean_baseline.py", line 115, in test_rows_have_schema_fields_and_clean_values
+    self.assertEqual(tuple(row), tuple(RESULT_FIELDS))
+AssertionError: Tuples differ: ('exa[111 chars]tion', 'vqa_acc', 'target_hit', 'latency_ms', 'seed', 'target') != ('exa[111 chars]tion', 'vqa_acc', 'target_hit', 'latency_ms', 'seed')
+
+First tuple contains 1 additional elements.
+First extra element 14:
+'target'
+
+  ('example_id',
+   'model',
+   'vision_encoder',
+   'attack',
+   'eps',
+   'steps',
+   'defense',
+   'defense_params',
+   'adaptive',
+   'prediction',
+   'vqa_acc',
+   'target_hit',
+   'latency_ms',
+-  'seed',
+?        ^
+
++  'seed')
+?        ^
+
+-  'target')
+
+----------------------------------------------------------------------
+Ran 268 tests in 7.199s
+
+FAILED (failures=1, skipped=2)
+
+Independent existing baseline test:
+test_missing_file_is_empty (tests.test_clean_baseline.ExistingIdsTests.test_missing_file_is_empty) ... ok
+test_refuses_duplicate_ids (tests.test_clean_baseline.ExistingIdsTests.test_refuses_duplicate_ids) ... ok
+test_refuses_ids_outside_split (tests.test_clean_baseline.ExistingIdsTests.test_refuses_ids_outside_split) ... ok
+test_refuses_mismatched_rows (tests.test_clean_baseline.ExistingIdsTests.test_refuses_mismatched_rows) ... ok
+test_latency_covers_only_the_model_call (tests.test_clean_baseline.RunCleanBaselineTests.test_latency_covers_only_the_model_call) ... ok
+test_nothing_pending_runs_nothing (tests.test_clean_baseline.RunCleanBaselineTests.test_nothing_pending_runs_nothing) ... ok
+test_rejects_non_string_prediction_and_bad_warmup (tests.test_clean_baseline.RunCleanBaselineTests.test_rejects_non_string_prediction_and_bad_warmup) ... ok
+test_resume_skips_existing_ids (tests.test_clean_baseline.RunCleanBaselineTests.test_resume_skips_existing_ids) ... ok
+test_rows_have_schema_fields_and_clean_values (tests.test_clean_baseline.RunCleanBaselineTests.test_rows_have_schema_fields_and_clean_values) ... FAIL
+test_sync_wraps_each_timed_call_and_scoring_is_outside (tests.test_clean_baseline.RunCleanBaselineTests.test_sync_wraps_each_timed_call_and_scoring_is_outside) ... ok
+test_warmup_runs_on_first_example_and_is_not_written (tests.test_clean_baseline.RunCleanBaselineTests.test_warmup_runs_on_first_example_and_is_not_written) ... ok
+test_answer_flags (tests.test_clean_baseline.SummaryAndCliTests.test_answer_flags) ... ok
+test_load_image_tensor_is_canonical (tests.test_clean_baseline.SummaryAndCliTests.test_load_image_tensor_is_canonical) ... ok
+test_parse_args_defaults (tests.test_clean_baseline.SummaryAndCliTests.test_parse_args_defaults) ... ok
+test_summary_stats_and_flags (tests.test_clean_baseline.SummaryAndCliTests.test_summary_stats_and_flags) ... ok
+test_vision_encoders_cover_all_models (tests.test_clean_baseline.SummaryAndCliTests.test_vision_encoders_cover_all_models) ... ok
+
+======================================================================
+FAIL: test_rows_have_schema_fields_and_clean_values (tests.test_clean_baseline.RunCleanBaselineTests.test_rows_have_schema_fields_and_clean_values)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/home/jovyan/vlm-ticket-completion/tests/test_clean_baseline.py", line 115, in test_rows_have_schema_fields_and_clean_values
+    self.assertEqual(tuple(row), tuple(RESULT_FIELDS))
+AssertionError: Tuples differ: ('exa[111 chars]tion', 'vqa_acc', 'target_hit', 'latency_ms', 'seed', 'target') != ('exa[111 chars]tion', 'vqa_acc', 'target_hit', 'latency_ms', 'seed')
+
+First tuple contains 1 additional elements.
+First extra element 14:
+'target'
+
+  ('example_id',
+   'model',
+   'vision_encoder',
+   'attack',
+   'eps',
+   'steps',
+   'defense',
+   'defense_params',
+   'adaptive',
+   'prediction',
+   'vqa_acc',
+   'target_hit',
+   'latency_ms',
+-  'seed',
+?        ^
+
++  'seed')
+?        ^
+
+-  'target')
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.080s
+
+FAILED (failures=1)
