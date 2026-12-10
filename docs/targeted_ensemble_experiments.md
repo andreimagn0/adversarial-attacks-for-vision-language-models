@@ -52,10 +52,12 @@ VLM on the MIG slice. In a separate process, run each model sequentially:
 
 ```bash
 for model in qwen2.5-vl-3b llava-1.5-7b-4bit; do
+  # One commit per model, so clean and attacked rows share a checkpoint.
+  rev=$(.venv/bin/python -c 'import sys; from src.models import resolve_model_revisions; print(resolve_model_revisions(sys.argv[1])["revision"])' "$model")
   for eps in 0 2 4 8; do
     .venv/bin/python -u -m scripts.run_targeted_ensemble evaluate \
       --manifest artifacts/issue22/dev10/manifest.json \
-      --model "$model" --eps "$eps" \
+      --model "$model" --eps "$eps" --revision "$rev" \
       --output "artifacts/issue22/transfer/$model/eps$eps"
   done
 done
@@ -65,6 +67,9 @@ done
 
 Repeat an evaluation command with the identical arguments to verify resume:
 it must print `Wrote 0 new rows` and does not load a VLM if every row exists.
+To resume the whole loop after the Hub has moved, reuse the same `rev` value
+(it is recorded in each `run.json` and `model.json`) or drop `--revision`;
+a newly resolved commit would be refused as a different run.
 The evaluation backend also works through `scripts/run_experiment.py`; each
 output's `run.json` records the exact config and example fingerprints. The manifest
 path is relative to the repository root, so relocating the whole checkout
@@ -104,12 +109,14 @@ uses. `model.json` is written once, by the first evaluate invocation that
 completes, and is never rewritten.
 
 A rerun into an existing output directory reuses the commits pinned in that
-directory's `run.json` for whichever of `--revision` and `--processor-revision`
-it omits, so a resume neither contacts the Hub nor fails when the default
-branch has moved. A new
-output directory resolves the default branch when it starts, so separate epsilon
-directories started at different times can pin different commits. For a study,
-resolve the commit once and pass it as `--revision` to every evaluate command.
+directory's `run.json` for each of `--revision` and `--processor-revision`
+that it omits or gives as a branch or tag name, and prints a note when it uses
+a recorded commit instead of resolving a ref. An explicit 40-character commit
+is used as given, so a different one is refused as a new run. A resume
+therefore neither contacts the Hub nor fails when the default branch has moved.
+A new output directory resolves its refs when it starts, so epsilon directories
+started at different times could pin different commits; the loop above
+resolves one commit per model and passes it to every command for that reason.
 
 A complete resume still loads no VLM weights. For pending work, the backend
 loads lazily during warmup or the runner's pre-timer synchronization call, so

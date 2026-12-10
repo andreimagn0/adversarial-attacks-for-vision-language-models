@@ -274,7 +274,7 @@ class GenerationTests(unittest.TestCase):
                                   answer=lambda image, question: "cat")
         real_atomic_json = command._atomic_json
         def crash_on_model_json(path, value):
-            if Path(path).name == "model.json":
+            if Path(path).name.startswith("model.json"):
                 raise KeyboardInterrupt  # killed after results.jsonl is complete
             real_atomic_json(path, value)
         with patch.object(command, "ROOT", self.root), \
@@ -315,6 +315,36 @@ class GenerationTests(unittest.TestCase):
             args.processor_revision = None
             with self.assertRaisesRegex(ValueError, "identity changed"):
                 command.evaluate(args)
+
+
+    def test_repeated_branch_refs_resume_with_recorded_commits(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
+                         eps=2, output=self.root / "artifacts/eval", revision="main",
+                         processor_revision="main")
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash="a" * 40)),
+                                  answer=lambda image, question: "cat")
+        snapshot = lambda commit: f"/cache/models--qwen/snapshots/{commit}/config.json"
+        hub = SimpleNamespace(hf_hub_download=Mock(return_value=snapshot("a" * 40)))
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.eval.ensemble_backend.ROOT", self.root), \
+             patch.dict("sys.modules", {"huggingface_hub": hub}), \
+             patch("src.models.load_model", return_value=wrapper), \
+             redirect_stdout(io.StringIO()) as output:
+            command.evaluate(args)
+            hub.hf_hub_download.reset_mock(return_value=True)
+            hub.hf_hub_download.return_value = snapshot("c" * 40)  # main moved on
+            command.evaluate(args)  # the identical command resumes
+            hub.hf_hub_download.assert_not_called()
+        self.assertIn("recorded model commit " + "a" * 40, output.getvalue())
+
+    def test_publish_once_never_replaces_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            self.assertTrue(command.publish_once(path, {"first": 1}))
+            self.assertFalse(command.publish_once(path, {"second": 2}))
+            self.assertEqual(json.loads(path.read_text()), {"first": 1})
+            self.assertEqual([p.name for p in Path(directory).iterdir()], ["model.json"])
 
 
 class ProvenanceTests(unittest.TestCase):

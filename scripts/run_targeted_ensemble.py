@@ -10,7 +10,9 @@ from dataclasses import asdict
 import hashlib
 import importlib.metadata
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import time
 
@@ -240,22 +242,32 @@ def recorded_checkpoint(output, model):
     return None
 
 
+def is_commit(ref):
+    return isinstance(ref, str) and re.fullmatch(r"[0-9a-fA-F]{40}", ref) is not None
+
+
 def evaluation_config(args):
     from src.models import resolve_model_revisions
     revision = getattr(args, "revision", None)
     processor_revision = getattr(args, "processor_revision", None)
     output = getattr(args, "output", None)
-    # Resuming without explicit pins reuses the run's own commits. Resolving the
-    # default branch again would fail the identity check once the Hub moves on,
-    # and would need the network even when every row is already done.
-    # Each omitted pin falls back separately, so repeating a command that gave
-    # only --processor-revision also resumes. The recorded processor commit
-    # applies only alongside the recorded model commit it was run with.
+    # An output directory is one run, pinned in its run.json. Rerunning into it
+    # reuses those commits for every pin that is omitted or given as a branch or
+    # tag: re-resolving would need the network and, once the Hub moves, fail the
+    # identity check even for an identical command. An explicit 40-hex commit is
+    # used as given. The recorded processor commit applies only alongside the
+    # recorded model commit it ran with.
     recorded = recorded_checkpoint(output, args.model) if output is not None else None
     if recorded is not None:
-        if revision is None:
+        if not is_commit(revision):
+            if revision is not None:
+                print(f"Resuming with recorded model commit {recorded[0]} instead of resolving "
+                      f"ref {revision!r}", flush=True)
             revision = recorded[0]
-        if processor_revision is None and revision == recorded[0]:
+        if not is_commit(processor_revision) and revision == recorded[0]:
+            if processor_revision is not None:
+                print(f"Resuming with recorded processor commit {recorded[1]} instead of "
+                      f"resolving ref {processor_revision!r}", flush=True)
             processor_revision = recorded[1]
     checkpoint = resolve_model_revisions(args.model, revision=revision,
                                          processor_revision=processor_revision)
@@ -280,6 +292,24 @@ def evaluation_config(args):
                                        "checkpoint": checkpoint})}
 
 
+def publish_once(path, value):
+    """Create a JSON file atomically unless it exists; never replace it.
+
+    os.link fails when the target exists, so of two racing writers exactly one
+    publishes. The temp name is unique to this call.
+    """
+    path = Path(path)
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+    try:
+        _atomic_json(temporary, value)
+        os.link(temporary, path)
+        return True
+    except FileExistsError:
+        return False
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def evaluate(args):
     args.output = output_directory(args.output)
     config = evaluation_config(args)
@@ -287,15 +317,18 @@ def evaluate(args):
     count = run(config, backend, args.output, warmup=getattr(args, "warmup", 1))
     # Written by the first invocation that completes, loaded or not: a crash
     # after the last row must not leave every later (load-free) resume without it.
-    if not (args.output / "model.json").exists():
+    # run() has released its lock here, so two invocations may race to write it.
+    target = args.output / "model.json"
+    if not target.exists():
         checkpoint = json.loads(config["provenance"])["checkpoint"]
         loaded = getattr(getattr(backend.wrapper, "model", None), "config", None)
-        _atomic_json(args.output / "model.json", {"model": args.model,
+        metadata = {"model": args.model,
             "hf_revision": checkpoint["revision"], "model_id": checkpoint["model_id"],
             "checkpoint": checkpoint,
             # Commit the loaded weights reported; None when this invocation loaded nothing.
             "resolved_revision": getattr(loaded, "_commit_hash", None),
-            "environment": environment()})
+            "environment": environment()}
+        publish_once(target, metadata)
     print(f"Wrote {count} new rows", flush=True)
 
 
