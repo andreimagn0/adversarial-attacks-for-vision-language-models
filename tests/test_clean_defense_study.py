@@ -176,5 +176,18 @@ class CleanStudyTests(unittest.TestCase):
         self.assertEqual(study.run_study(args), 0)
 
 
+    def test_failed_first_load_does_not_pin_hardware(self):
+        self.loader.side_effect = RuntimeError("no GPU visible")
+        with self.assertRaisesRegex(RuntimeError, "no GPU"):
+            study.run_study(self.args)  # recorded as cpu, zero rows written
+        self.assertFalse((self.args.output / "results.jsonl").exists())
+        self.loader.side_effect = None
+        with patch.object(study.torch.cuda, "is_available", return_value=True), \
+             patch.object(study.torch.cuda, "get_device_name", return_value="A100 MIG"), \
+             patch.object(study.torch.cuda, "reset_peak_memory_stats"):
+            self.assertEqual(study.run_study(self.args), 6)
+        self.assertEqual(json.loads((self.args.output / "hardware.json").read_text())["device_name"], "A100 MIG")
+
+
 if __name__ == "__main__":
     unittest.main()

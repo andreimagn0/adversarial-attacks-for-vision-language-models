@@ -61,8 +61,8 @@ Qwen timed study: 615.22 seconds; peak allocated memory 7,609,345,024 bytes. LLa
 Run from the checkout root with the pinned revisions in each identity file:
 
 ```sh
-python -m scripts.run_clean_defense_study --model qwen2.5-vl-3b --split dev --n 50 --revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --processor-revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --output artifacts/issue23/dev/qwen
-python -m scripts.run_clean_defense_study --model llava-1.5-7b-4bit --split dev --n 50 --revision b234b804b114d9e37bb655e11cbbb5f5e971b7a9 --processor-revision b234b804b114d9e37bb655e11cbbb5f5e971b7a9 --output artifacts/issue23/dev/llava
+python -m scripts.run_clean_defense_study --model qwen2.5-vl-3b --split dev --n 50 --threads 4 --revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --processor-revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --output artifacts/issue23/dev/qwen
+python -m scripts.run_clean_defense_study --model llava-1.5-7b-4bit --split dev --n 50 --threads 4 --revision b234b804b114d9e37bb655e11cbbb5f5e971b7a9 --processor-revision b234b804b114d9e37bb655e11cbbb5f5e971b7a9 --output artifacts/issue23/dev/llava
 python scripts/report_defense_costs.py artifacts/issue23/dev/qwen/results.jsonl --settings artifacts/issue23/dev/qwen/expected_settings.json --output-dir artifacts/issue23/dev/qwen/report
 ```
 
@@ -75,5 +75,7 @@ Held-out evaluation accepts only the frozen selection file, filtered to the mode
 ```sh
 python -m scripts.run_clean_defense_study --model qwen2.5-vl-3b --split eval --n 200 --settings configs/selected_defense_settings_2026-12-09.json --revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --output artifacts/issue23/eval/qwen
 ```
+
+The original runs predate `hardware.json`, and neither `identity.json` nor `status.json` records `--threads`. The commands as originally documented did not pass it, which means the script default of 4; the commands above now pass it explicitly.
 
 Fresh source changes intentionally require a new output directory. The original completed runs remain frozen. Reproduction on newer hardware/software may change timings or predictions.

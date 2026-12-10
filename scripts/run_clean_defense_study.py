@@ -210,8 +210,10 @@ def run_study(args):
         # outside the identity so completed studies still resume without loading.
         hardware = {"device_name": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "cpu",
                     "threads": args.threads}
+        # Only rows already measured pin the hardware: a first attempt that fails
+        # before writing any row (no GPU visible, OOM) must not lock out a retry.
         hardware_path = args.output / "hardware.json"
-        if hardware_path.exists():
+        if done and hardware_path.exists():
             if canonical(json.loads(hardware_path.read_text())) != canonical(hardware):
                 raise ValueError("hardware or thread count changed; timing rows would mix, "
                                  "use another output directory")
