@@ -410,6 +410,23 @@ class MainTests(TempCase):
                          [(LLAVA, f"embed_spectral@{SHARED}", [5])])
         self.assertIn("**Warning:**", printed.getvalue())
 
+    def test_extending_a_run_after_recrafting_warns(self):
+        self.fx.attack(11, 8)
+        self.fx.attack(11, 8, variant="spectral", steps=10, copies=5)
+        with mock.patch("src.models.load_model", return_value=StubVLM()), \
+                redirect_stdout(io.StringIO()) as printed:
+            et.main(self.argv("--n", "1"))
+            log = self.fx.attacks / SHARED / "attack_log.jsonl"
+            log.write_text(log.read_text(encoding="utf-8").replace('"copies": 5', '"copies": 40'),
+                           encoding="utf-8")
+            self.fx.attack(22, 8)
+            self.fx.attack(22, 8, variant="spectral", steps=10, copies=40)
+            et.main(self.argv())  # example 22 is new; example 11's row is from the copies-5 image
+        record = json.loads((self.fx.out / et.COPIES_FILE).read_text(encoding="utf-8"))
+        self.assertEqual([e["copies"] for e in record], [[5, 40]])
+        self.assertIn("spectral 50/400.", printed.getvalue())
+        self.assertIn("**Warning:**", printed.getvalue())
+
     def test_bad_image_fails_before_loading_a_model(self):
         self.fx.attack(11, 8)
         self.fx.attack(22, 2, shift_255=9)

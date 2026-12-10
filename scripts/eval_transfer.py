@@ -161,14 +161,17 @@ def record_copies(
     rows: Sequence[ResultRow],
     logged: dict[tuple, set[int]],
     refresh: Iterable[tuple] = (),
+    extend: Iterable[tuple] = (),
 ) -> tuple[dict[tuple, list[int]], list[tuple]]:
     """Keep ``<out_dir>/spectral_copies.json`` in step with the spectral result rows.
 
     Keys are conditions ``(model, attack, eps, steps, seed)``. A condition in
-    ``refresh`` (its rows were just written) takes the copies in ``logged``; any
-    other condition keeps its recorded value, or takes the logged one if it has
-    none yet. Returns the record and the conditions whose recorded copies differ
-    from ``logged``: their images were re-crafted after the rows were written.
+    ``refresh`` (all its rows were just written) takes the copies in ``logged``.
+    One in ``extend`` (some rows just written, others from before) adds them to
+    its recorded copies. Any other condition keeps its recorded value, or takes
+    the logged one if it has none yet. Returns the record and the conditions
+    whose recorded copies differ from ``logged``: some of their rows come from
+    images crafted with other copies.
     """
     path = out_dir / COPIES_FILE
     record: dict[tuple, list[int]] = {}
@@ -176,7 +179,7 @@ def record_copies(
         for entry in json.loads(path.read_text(encoding="utf-8")):
             key = (entry["model"], entry["attack"], entry["eps"], entry["steps"], entry["seed"])
             record[key] = entry["copies"]
-    refresh = set(refresh)
+    refresh, extend = set(refresh), set(extend)
     conditions = {(r.model, r.attack, r.eps, r.steps, r.seed) for r in rows
                   if r.attack not in (CLEAN, NOISE) and split_attack_name(r.attack)[0] == "spectral"}
     mismatched = []
@@ -184,7 +187,9 @@ def record_copies(
         now = sorted(logged.get(key[1:], ()))
         if now and (key in refresh or key not in record):
             record[key] = now
-        elif now and record.get(key) != now:
+        elif now and key in extend:
+            record[key] = sorted(set(record[key]) | set(now))
+        if now and record.get(key) != now:
             mismatched.append(key)
     entries = [dict(zip(("model", "attack", "eps", "steps", "seed"), key), copies=copies)
                for key, copies in sorted(record.items())]
@@ -565,12 +570,14 @@ def summarize(
     out_dir: str | Path,
     attacks_dir: Optional[str | Path] = None,
     refresh: Iterable[tuple] = (),
+    extend: Iterable[tuple] = (),
 ) -> str:
     """Write ``summary.csv`` and ``summary.md`` from every ``*.jsonl`` in ``out_dir``.
 
     With ``attacks_dir``, the spectral ``copies`` in its attack logs update
-    ``spectral_copies.json`` (see :func:`record_copies`; ``refresh`` are the
-    conditions whose rows were just written) for the compute note.
+    ``spectral_copies.json`` (see :func:`record_copies`: ``refresh`` are the
+    conditions whose rows were all just written, ``extend`` those with only some
+    just written) for the compute note.
     """
     out_dir = Path(out_dir)
     files = sorted(out_dir.glob("*.jsonl"))
@@ -580,7 +587,7 @@ def summarize(
     summaries = aggregate_rows(rows)
     write_summary_csv(summaries, out_dir / "summary.csv")
     logged = logged_copies(read_attack_logs(attacks_dir)) if attacks_dir is not None else {}
-    copies, mismatched = record_copies(out_dir, rows, logged, refresh)
+    copies, mismatched = record_copies(out_dir, rows, logged, refresh, extend)
     table = markdown_table(rows, summaries, copies, mismatched)
     (out_dir / "summary.md").write_text(table, encoding="utf-8", newline="\n")
     return table
@@ -661,8 +668,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
 
     written = {(args.model, i.attack, i.eps, i.steps, i.seed) for i in pending if i.png is not None}
+    earlier = {(args.model, *key[1:]) for key in done}
     print()
-    print(summarize(args.out, args.attacks, refresh=written))
+    print(summarize(args.out, args.attacks, refresh=written - earlier, extend=written & earlier))
     return 0
 
 
