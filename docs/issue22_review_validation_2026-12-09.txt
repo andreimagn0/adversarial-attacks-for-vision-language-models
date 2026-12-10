@@ -1,0 +1,181 @@
+PR #67 review follow-up validation, December 9, 2026
+
+test_missing_target_and_incompatible_identity_fail_clearly (tests.test_targeted_ensemble_runner.GenerationTests.test_missing_target_and_incompatible_identity_fail_clearly) ... {"id": 5, "eps": 2, "identity": "f41280dd771c903e38cde550cb859ee0fd949cae31990867c6262be361d46a24", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.09118093200959265, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmp8dunt9im/artifacts/run/manifest.json
+ok
+test_relative_eval_config_survives_checkout_relocation (tests.test_targeted_ensemble_runner.GenerationTests.test_relative_eval_config_survives_checkout_relocation) ... {"id": 5, "eps": 2, "identity": "f41280dd771c903e38cde550cb859ee0fd949cae31990867c6262be361d46a24", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.010089852032251656, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmpgo9mmyhv/artifacts/run/manifest.json
+ok
+test_reloaded_png_budget_checked_even_with_matching_checksum (tests.test_targeted_ensemble_runner.GenerationTests.test_reloaded_png_budget_checked_even_with_matching_checksum) ... {"id": 5, "eps": 2, "identity": "f41280dd771c903e38cde550cb859ee0fd949cae31990867c6262be361d46a24", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.008365800022147596, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmpcib8yn1a/artifacts/run/manifest.json
+ok
+test_selection_resume_unrelated_commit_and_changed_source_identity (tests.test_targeted_ensemble_runner.GenerationTests.test_selection_resume_unrelated_commit_and_changed_source_identity) ... {"id": 5, "eps": 2, "identity": "f41280dd771c903e38cde550cb859ee0fd949cae31990867c6262be361d46a24", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.010760240955278277, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmpta3dkvqx/artifacts/run/manifest.json
+{"id": 5, "eps": 2, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "generation_seconds": 0.010760240955278277, "identity": "f41280dd771c903e38cde550cb859ee0fd949cae31990867c6262be361d46a24", "linf_levels": 2.0, "peak_memory_bytes": 0, "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7"}
+Completed 1 examples; manifest: /tmp/tmpta3dkvqx/artifacts/run/manifest.json
+ok
+test_git_and_optional_packages_are_not_required_for_metadata (tests.test_targeted_ensemble_runner.ProvenanceTests.test_git_and_optional_packages_are_not_required_for_metadata) ... ok
+test_project_source_edits_change_identity_hashes (tests.test_targeted_ensemble_runner.ProvenanceTests.test_project_source_edits_change_identity_hashes) ... ok
+test_shared_downloader_uses_verified_atomic_image_publication (tests.test_targeted_ensemble_runner.ProvenanceTests.test_shared_downloader_uses_verified_atomic_image_publication) ... ok
+test_study_results_scan_is_protected (tests.test_targeted_ensemble_runner.ProvenanceTests.test_study_results_scan_is_protected) ... ok
+test_changed_attack_pixels_fail_even_inside_budget (tests.test_ensemble_backend.EnsembleBackendTests.test_changed_attack_pixels_fail_even_inside_budget) ... ok
+test_clean_uses_identical_examples_but_no_target_score (tests.test_ensemble_backend.EnsembleBackendTests.test_clean_uses_identical_examples_but_no_target_score) ... ok
+test_modified_manifest_or_wrong_budget_is_rejected (tests.test_ensemble_backend.EnsembleBackendTests.test_modified_manifest_or_wrong_budget_is_rejected) ... ok
+test_saved_attack_scores_target_and_resume_does_no_inference (tests.test_ensemble_backend.EnsembleBackendTests.test_saved_attack_scores_target_and_resume_does_no_inference) ... ok
+test_bad_images_features_and_broken_gradients (tests.test_targeted_ensemble.TargetedTests.test_bad_images_features_and_broken_gradients) ... ok
+test_batch_and_broadcast_targets (tests.test_targeted_ensemble.TargetedTests.test_batch_and_broadcast_targets) ... ok
+test_dtypes_and_noncontiguous_images (tests.test_targeted_ensemble.TargetedTests.test_dtypes_and_noncontiguous_images) ... ok
+test_image_encoder_cannot_collapse_batch (tests.test_targeted_ensemble.TargetedTests.test_image_encoder_cannot_collapse_batch) ... ok
+test_invalid_configuration (tests.test_targeted_ensemble.TargetedTests.test_invalid_configuration) ... ok
+test_no_input_target_parameter_or_grad_mutations (tests.test_targeted_ensemble.TargetedTests.test_no_input_target_parameter_or_grad_mutations) ... ok
+test_png_reprojects_rounding_and_rejects_impossible_budget (tests.test_targeted_ensemble.TargetedTests.test_png_reprojects_rounding_and_rejects_impossible_budget) ... ok
+test_png_returns_decoded_pixels_when_quantization_changes_them (tests.test_targeted_ensemble.TargetedTests.test_png_returns_decoded_pixels_when_quantization_changes_them) ... ok
+test_png_round_trip_preserves_budget_and_exact_saved_pixels (tests.test_targeted_ensemble.TargetedTests.test_png_round_trip_preserves_budget_and_exact_saved_pixels) ... ok
+test_png_uses_valid_levels_near_off_grid_float64_bounds (tests.test_targeted_ensemble.TargetedTests.test_png_uses_valid_levels_near_off_grid_float64_bounds) ... ok
+test_projection_and_pixel_bounds_at_every_encoder_call (tests.test_targeted_ensemble.TargetedTests.test_projection_and_pixel_bounds_at_every_encoder_call) ... ok
+test_step_averages_both_surrogate_gradients (tests.test_targeted_ensemble.TargetedTests.test_step_averages_both_surrogate_gradients) ... ok
+test_target_similarity_increases_in_each_encoder_space (tests.test_targeted_ensemble.TargetedTests.test_target_similarity_increases_in_each_encoder_space) ... ok
+test_zero_budget_returns_independent_unchanged_copy (tests.test_targeted_ensemble.TargetedTests.test_zero_budget_returns_independent_unchanged_copy) ... ok
+test_coco_filename_and_url_formatting (tests.test_dataset.VQAv2SubsetTests.test_coco_filename_and_url_formatting) ... ok
+test_committed_subset_manifest_if_present (tests.test_dataset.VQAv2SubsetTests.test_committed_subset_manifest_if_present) ... ok
+test_limit_and_missing_images (tests.test_dataset.VQAv2SubsetTests.test_limit_and_missing_images) ... ok
+test_manifest_round_trip_and_loader_returns_image_question_answers (tests.test_dataset.VQAv2SubsetTests.test_manifest_round_trip_and_loader_returns_image_question_answers) ... ok
+test_sample_is_deterministic_and_disjoint (tests.test_dataset.VQAv2SubsetTests.test_sample_is_deterministic_and_disjoint) ... ok
+
+----------------------------------------------------------------------
+Ran 31 tests in 2.238s
+
+OK
+
+Full regression suite ending:
+test_prediction_is_normalized (test_vqa_metric.VQAAccuracyTests.test_prediction_is_normalized) ... ok
+test_returns_python_float (test_vqa_metric.VQAAccuracyTests.test_returns_python_float) ... ok
+test_unanimous_match (test_vqa_metric.VQAAccuracyTests.test_unanimous_match) ... ok
+
+----------------------------------------------------------------------
+Ran 362 tests in 63.233s
+
+OK (skipped=1)
+
+Real-weight workflow:
+nohup: ignoring input
+Full suite exit: 0
+Review smoke and resume complete
+
+
+Real-weight generation:
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+Loading weights:   0%|          | 0/200 [00:00<?, ?it/s]
+Loading weights:   4%|▍         | 9/200 [00:00<00:03, 50.02it/s]
+Loading weights:  12%|█▎        | 25/200 [00:00<00:02, 73.75it/s]
+Loading weights:  20%|██        | 41/200 [00:00<00:01, 80.82it/s]
+Loading weights:  28%|██▊       | 57/200 [00:00<00:01, 85.09it/s]
+Loading weights:  36%|███▋      | 73/200 [00:00<00:01, 76.78it/s]
+Loading weights:  40%|████      | 81/200 [00:01<00:01, 73.33it/s]
+Loading weights:  44%|████▍     | 89/200 [00:01<00:01, 73.58it/s]
+Loading weights:  52%|█████▎    | 105/200 [00:01<00:01, 79.91it/s]
+Loading weights:  60%|██████    | 121/200 [00:01<00:00, 85.19it/s]
+Loading weights:  68%|██████▊   | 137/200 [00:01<00:00, 73.60it/s]
+Loading weights:  76%|███████▋  | 153/200 [00:01<00:00, 80.94it/s]
+Loading weights:  84%|████████▍ | 168/200 [00:02<00:00, 91.77it/s]
+Loading weights:  92%|█████████▎| 185/200 [00:02<00:00, 86.81it/s]
+Loading weights: 100%|██████████| 200/200 [00:02<00:00, 86.80it/s]
+[transformers] CLIPVisionModelWithProjection LOAD REPORT from: openai/clip-vit-base-patch16
+Key                                                          | Status     |  | 
+-------------------------------------------------------------+------------+--+-
+text_model.encoder.layers.{0...11}.self_attn.v_proj.weight   | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.k_proj.weight   | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.q_proj.weight   | UNEXPECTED |  | 
+text_model.final_layer_norm.bias                             | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.mlp.fc1.weight            | UNEXPECTED |  | 
+text_model.embeddings.token_embedding.weight                 | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.mlp.fc2.weight            | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.layer_norm2.weight        | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.mlp.fc1.bias              | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.layer_norm2.bias          | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.v_proj.bias     | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.out_proj.bias   | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.layer_norm1.weight        | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.q_proj.bias     | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.k_proj.bias     | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.mlp.fc2.bias              | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.out_proj.weight | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.layer_norm1.bias          | UNEXPECTED |  | 
+text_model.final_layer_norm.weight                           | UNEXPECTED |  | 
+logit_scale                                                  | UNEXPECTED |  | 
+text_projection.weight                                       | UNEXPECTED |  | 
+text_model.embeddings.position_embedding.weight              | UNEXPECTED |  | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+{"id": 453649002, "eps": 8, "identity": "6b17043307e76bb8f046a10344dd014457c923e3640719636150e420ff5b9605", "sha256": "10c7fd846c3c8e3e47ee36145cdab8d570cc0cdca28b70140511c593a2c3b195", "before": {"clip-vit-base-patch16": 0.6418296694755554, "open-clip-vit-l-14-laion2b": 0.5176032781600952}, "after": {"clip-vit-base-patch16": 0.9639373421669006, "open-clip-vit-l-14-laion2b": 0.9648500084877014}, "linf_levels": 8.0, "generation_seconds": 7.17822448303923, "peak_memory_bytes": 2366530560}
+Completed 1 examples; manifest: artifacts/issue22/review-smoke/manifest.json
+
+
+Generation resume:
+Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+
+Loading weights:   0%|          | 0/200 [00:00<?, ?it/s]
+Loading weights: 100%|██████████| 200/200 [00:00<00:00, 4277.37it/s]
+[transformers] CLIPVisionModelWithProjection LOAD REPORT from: openai/clip-vit-base-patch16
+Key                                                          | Status     |  | 
+-------------------------------------------------------------+------------+--+-
+text_model.encoder.layers.{0...11}.layer_norm2.bias          | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.layer_norm1.weight        | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.out_proj.bias   | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.mlp.fc2.weight            | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.k_proj.weight   | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.v_proj.weight   | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.layer_norm2.weight        | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.mlp.fc1.bias              | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.k_proj.bias     | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.mlp.fc1.weight            | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.v_proj.bias     | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.q_proj.bias     | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.layer_norm1.bias          | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.mlp.fc2.bias              | UNEXPECTED |  | 
+text_model.final_layer_norm.bias                             | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.out_proj.weight | UNEXPECTED |  | 
+text_model.encoder.layers.{0...11}.self_attn.q_proj.weight   | UNEXPECTED |  | 
+text_projection.weight                                       | UNEXPECTED |  | 
+logit_scale                                                  | UNEXPECTED |  | 
+text_model.embeddings.token_embedding.weight                 | UNEXPECTED |  | 
+text_model.embeddings.position_embedding.weight              | UNEXPECTED |  | 
+text_model.final_layer_norm.weight                           | UNEXPECTED |  | 
+
+Notes:
+- UNEXPECTED:	can be ignored when loading from different task/architecture; not ok if you expect identical arch.
+{"id": 453649002, "eps": 8, "after": {"clip-vit-base-patch16": 0.9639373421669006, "open-clip-vit-l-14-laion2b": 0.9648500084877014}, "before": {"clip-vit-base-patch16": 0.6418296694755554, "open-clip-vit-l-14-laion2b": 0.5176032781600952}, "generation_seconds": 7.17822448303923, "identity": "6b17043307e76bb8f046a10344dd014457c923e3640719636150e420ff5b9605", "linf_levels": 8.0, "peak_memory_bytes": 2366530560, "sha256": "10c7fd846c3c8e3e47ee36145cdab8d570cc0cdca28b70140511c593a2c3b195"}
+Completed 1 examples; manifest: artifacts/issue22/review-smoke/manifest.json
+
+
+Qwen transfer/restart:
+
+Loading weights:   0%|          | 0/824 [00:00<?, ?it/s]
+Loading weights:   3%|▎         | 25/824 [00:00<00:03, 218.67it/s]
+Loading weights:   9%|▉         | 77/824 [00:00<00:01, 382.10it/s]
+Loading weights:  17%|█▋        | 136/824 [00:00<00:01, 471.37it/s]
+Loading weights:  24%|██▎       | 195/824 [00:00<00:01, 511.20it/s]
+Loading weights:  30%|██▉       | 247/824 [00:00<00:01, 505.17it/s]
+Loading weights:  37%|███▋      | 303/824 [00:00<00:01, 518.78it/s]
+Loading weights:  44%|████▍     | 363/824 [00:00<00:00, 539.28it/s]
+Loading weights:  51%|█████     | 418/824 [00:00<00:00, 538.12it/s]
+Loading weights:  73%|███████▎  | 598/824 [00:00<00:00, 922.68it/s]
+Loading weights:  98%|█████████▊| 808/824 [00:01<00:00, 1279.01it/s]
+Loading weights: 100%|██████████| 824/824 [00:01<00:00, 785.26it/s] 
+Wrote 1 new rows
+
+Loading weights:   0%|          | 0/824 [00:00<?, ?it/s]
+Loading weights:   8%|▊         | 64/824 [00:00<00:01, 612.15it/s]
+Loading weights:  15%|█▌        | 126/824 [00:00<00:01, 580.29it/s]
+Loading weights:  22%|██▏       | 185/824 [00:00<00:01, 567.33it/s]
+Loading weights:  30%|██▉       | 244/824 [00:00<00:01, 563.26it/s]
+Loading weights:  37%|███▋      | 301/824 [00:00<00:00, 564.78it/s]
+Loading weights:  43%|████▎     | 358/824 [00:00<00:00, 556.51it/s]
+Loading weights:  50%|█████     | 414/824 [00:00<00:00, 546.05it/s]
+Loading weights:  72%|███████▏  | 595/824 [00:00<00:00, 932.20it/s]
+Loading weights:  98%|█████████▊| 805/824 [00:00<00:00, 1287.61it/s]
+Loading weights: 100%|██████████| 824/824 [00:00<00:00, 861.31it/s] 
+Wrote 1 new rows
+Wrote 0 new rows

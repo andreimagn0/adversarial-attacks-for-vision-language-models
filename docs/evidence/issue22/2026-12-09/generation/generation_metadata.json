@@ -1,0 +1,1 @@
+{"device":"NVIDIA A100 80GB PCIe MIG 1g.10gb","git_commit":null,"packages":{"numpy":"2.4.6","open-clip-torch":"4.2.2","pillow":"13.0.0","torch":"2.15.0","torchvision":"0.29.2","transformers":"5.23.0"}}

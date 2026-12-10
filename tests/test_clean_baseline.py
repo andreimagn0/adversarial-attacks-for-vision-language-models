@@ -20,7 +20,7 @@ from scripts.run_clean_baseline import (
     run_clean_baseline,
     summarize,
 )
-from src.eval import RESULT_FIELDS, VQAExample, append_result, load_results
+from src.eval import OPTIONAL_RESULT_FIELDS, RESULT_FIELDS, VQAExample, append_result, load_results
 from src.models import MODEL_NAMES
 
 MODEL = "qwen2.5-vl-3b"
@@ -81,7 +81,10 @@ class Harness:
     def run(self, examples, output, **kwargs):
         params = dict(load_image=self.load_image, model=MODEL, vision_encoder=ENCODER,
                       seed=0, output=output, synchronize=self.synchronize,
-                      score=self.score, clock=self.clock)
+                      score=self.score, clock=self.clock,
+                      # Event-order tests below model one timed call per example;
+                      # repetitions are covered by test_repetitions_*.
+                      repetitions=1)
         params.update(kwargs)
         return run_clean_baseline(examples, self.predict, **params)
 
@@ -112,7 +115,10 @@ class RunCleanBaselineTests(unittest.TestCase):
         saved = load_results([self.out])
         self.assertEqual(len(saved), 3)
         for ex, row, saved_row in zip(examples, rows, saved):
-            self.assertEqual(tuple(row), tuple(RESULT_FIELDS))
+            # Required fields in schema order; optional fields (e.g. target) may follow.
+            self.assertEqual(tuple(row)[:len(RESULT_FIELDS)], tuple(RESULT_FIELDS))
+            self.assertLessEqual(set(row) - set(RESULT_FIELDS), set(OPTIONAL_RESULT_FIELDS))
+            self.assertIsNone(row.get("target"))
             self.assertEqual(saved_row.to_dict(), row)
             self.assertEqual(row["example_id"], str(ex.question_id))
             self.assertEqual(row["model"], MODEL)
@@ -163,6 +169,36 @@ class RunCleanBaselineTests(unittest.TestCase):
         ]
         self.assertEqual(timed, per_example[0] + per_example[1])
         self.assertEqual(names[:3], ["load", "predict", "sync"])
+
+    def test_repetitions_report_median_and_score_first_prediction(self):
+        h = Harness()
+        # One warm-up call, then five timed calls.
+        durations = iter([0.5, 0.1, 0.3, 0.9, 0.2, 0.4])
+        answers = iter(["warm", "first", "b", "c", "d", "e"])
+
+        def predict(image, question):
+            h.events.append(("predict", question))
+            h.now += next(durations)
+            return next(answers)
+
+        rows = run_clean_baseline(
+            make_examples(1), predict, load_image=h.load_image, model=MODEL,
+            vision_encoder=ENCODER, seed=0, output=self.out, synchronize=h.synchronize,
+            score=h.score, clock=h.clock, warmup=1, repetitions=5,
+        )
+        self.assertAlmostEqual(rows[0]["latency_ms"], 300.0)  # median of .1 .3 .9 .2 .4 s
+        self.assertEqual(rows[0]["prediction"], "first")
+        self.assertEqual(h.names().count("score"), 1)
+
+    def test_repetitions_default_is_five(self):
+        h = Harness()
+        examples = make_examples(2)
+        h.run(examples, self.out, warmup=1, repetitions=5)
+        predicts = [e[1] for e in h.events if e[0] == "predict"]
+        self.assertEqual(predicts, [examples[0].question] * 6 + [examples[1].question] * 5)
+        self.assertEqual(parse_args(["--model", MODEL]).repetitions, 5)
+        with self.assertRaises(ValueError):
+            h.run(examples, self.out, repetitions=0)
 
     def test_resume_skips_existing_ids(self):
         examples = make_examples(4)

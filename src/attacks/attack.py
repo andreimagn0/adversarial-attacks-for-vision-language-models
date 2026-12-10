@@ -136,6 +136,16 @@ class Attack(ABC):
         x_adv = torch.max(torch.min(x_adv, x + self.eps), x - self.eps)
         return x_adv.clamp(0.0, 1.0).detach()
 
+    def ascend(
+        self, x_start: Tensor, x_clean: Tensor, question: str, answer: str
+    ) -> Tensor:
+        """``steps`` signed-gradient steps from ``x_start``, projected after each."""
+        x_adv = x_start
+        for _ in range(self.steps):
+            grad = self.gradient(x_adv, question, answer)
+            x_adv = self.project(x_adv + self.alpha * grad.sign(), x_clean)
+        return x_adv
+
     @staticmethod
     def check_input(x: Tensor) -> None:
         """Validate the #12 pixel-space contract before any model call."""
