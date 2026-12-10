@@ -34,7 +34,7 @@ From the repository root in the locked Linux CUDA environment:
 
 ```bash
 uv sync --python 3.11 --frozen
-.venv/bin/python -m unittest tests.test_ensemble_backend tests.test_targeted_ensemble -v
+.venv/bin/python -m unittest tests.test_targeted_ensemble_runner tests.test_ensemble_backend tests.test_targeted_ensemble tests.test_dataset -v
 
 nohup .venv/bin/python -u -m scripts.run_targeted_ensemble generate \
   --n 10 --steps 30 --output artifacts/issue22/dev10 \

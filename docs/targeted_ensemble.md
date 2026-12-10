@@ -41,14 +41,16 @@ short VQA answers (e.g. banana, bus, dog); exclude examples whose original answe
 already matches the target and use the shared normalization from #9/#10 when
 available. Increasing surrogate cosine does not establish targeted VQA success.
 
-#13's loaders and #19's attack integration are still open.
+#13's real CLIP loaders are now merged. For the generation command, saved-image
+transfer backend and measured development validation, see
+[targeted_ensemble_experiments.md](targeted_ensemble_experiments.md).
 `src.models.preprocess.to_clip_inputs` already provides differentiable CLIP
 normalization with processor mean and standard deviation. The encoder adapter
 still owns resizing to its encoder's expected resolution and pooling features.
 The callable interface
-lets the core be tested independently; actual CLIP loading, GPU memory, VQA target
-answers and transfer to LLaVA remain integration gates. This change does not close
-#22.
+lets the core be tested independently; the standalone core can be tested without weights. Real-weight validation
+and its limits are recorded in the linked experiment guide; the full held-out
+study remains separate. PR #67 contains the integration follow-up and is unmerged.
 
 For #24's runner, the targeted ensemble backend should use
 `save_adversarial_png` with the clean reference and configured epsilon. It clamps

@@ -81,3 +81,14 @@ executed project modules, uses repository-relative manifest paths, protects
 uses the shared image preparation/download helpers. The numerical results above
 are the original frozen development run; they have not been relabeled as new
 measurements of the revised integration.
+
+### December 9 regression checks after review fixes
+
+31 focused generation/backend/core/dataset tests passed. The rebased full
+suite passed all 362 tests with one optional download test skipped; the earlier
+clean-baseline assertion is fixed on current main. A fresh real-weight
+30-step, 8/255 generation run, unchanged generation reuse, Qwen clean/attacked
+evaluation and zero-new-row evaluation resume all passed with the revised
+identity and path handling. These are integration checks on one development
+example, not an additional effectiveness estimate. Raw follow-up output is in
+`issue22_review_validation_2026-12-09.txt`.
