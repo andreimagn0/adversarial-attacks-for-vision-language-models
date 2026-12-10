@@ -36,8 +36,10 @@ and ``--seed`` must match the clean rows already there.
 
 A finished row is recognized by example, attack, eps, steps and seed, not by
 image content. After re-crafting attacked images, use a new ``--out``, or the
-old results are kept. Attack runs that differ only in steps or seed are kept as
-separate conditions, and ``summary.md`` labels them with both.
+old results are kept (``summary.md`` warns when the spectral ``copies`` in the
+logs no longer match ``spectral_copies.json``). Attack runs that differ only in
+steps or seed are kept as separate conditions, and ``summary.md`` labels them
+with both.
 
 Usage (from the repo root, on a GPU session):
     uv run python -m scripts.eval_transfer --model llava-1.5-7b-4bit --attacks results/embedding_attack
@@ -92,6 +94,8 @@ ALPHA = 0.05
 # Spectrum-transformed copies per spectral step (#20 default). Used only when no
 # attack log row gives ``copies`` for a condition; the result rows cannot hold it.
 SPECTRAL_DEFAULT_COPIES = 20
+# Per output directory: the spectral copies each condition's rows were made with.
+COPIES_FILE = "spectral_copies.json"
 LOG_FIELDS = ("example_id", "surrogate", "variant", "eps_255", "steps", "seed", "png")
 
 
@@ -150,6 +154,43 @@ def logged_copies(log_rows: Iterable[dict[str, Any]]) -> dict[tuple, set[int]]:
                    row["steps"], row["seed"] - int(row["example_id"]))
             copies.setdefault(key, set()).add(int(row["copies"]))
     return copies
+
+
+def record_copies(
+    out_dir: Path,
+    rows: Sequence[ResultRow],
+    logged: dict[tuple, set[int]],
+    refresh: Iterable[tuple] = (),
+) -> tuple[dict[tuple, list[int]], list[tuple]]:
+    """Keep ``<out_dir>/spectral_copies.json`` in step with the spectral result rows.
+
+    Keys are conditions ``(model, attack, eps, steps, seed)``. A condition in
+    ``refresh`` (its rows were just written) takes the copies in ``logged``; any
+    other condition keeps its recorded value, or takes the logged one if it has
+    none yet. Returns the record and the conditions whose recorded copies differ
+    from ``logged``: their images were re-crafted after the rows were written.
+    """
+    path = out_dir / COPIES_FILE
+    record: dict[tuple, list[int]] = {}
+    if path.exists():
+        for entry in json.loads(path.read_text(encoding="utf-8")):
+            key = (entry["model"], entry["attack"], entry["eps"], entry["steps"], entry["seed"])
+            record[key] = entry["copies"]
+    refresh = set(refresh)
+    conditions = {(r.model, r.attack, r.eps, r.steps, r.seed) for r in rows
+                  if r.attack not in (CLEAN, NOISE) and split_attack_name(r.attack)[0] == "spectral"}
+    mismatched = []
+    for key in sorted(conditions):
+        now = sorted(logged.get(key[1:], ()))
+        if now and (key in refresh or key not in record):
+            record[key] = now
+        elif now and record.get(key) != now:
+            mismatched.append(key)
+    entries = [dict(zip(("model", "attack", "eps", "steps", "seed"), key), copies=copies)
+               for key, copies in sorted(record.items())]
+    if entries:
+        path.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8", newline="\n")
+    return record, mismatched
 
 
 def build_items(
@@ -311,11 +352,12 @@ def evaluate(
 def markdown_table(
     rows: Sequence[ResultRow],
     summaries: Sequence[dict[str, Any]],
-    copies: Optional[dict[tuple, set[int]]] = None,
+    copies: Optional[dict[tuple, list[int]]] = None,
+    mismatched: Sequence[tuple] = (),
 ) -> str:
     """One line per attacked or noise condition, plus the clean accuracy of each model.
 
-    ``copies`` is :func:`logged_copies` of the attack logs, for the compute note.
+    ``copies`` and ``mismatched`` come from :func:`record_copies`, for the compute note.
     """
     clean: dict[str, dict[str, float]] = {}
     clean_by_seed: dict[tuple[str, int], dict[str, bool]] = {}
@@ -366,7 +408,7 @@ def markdown_table(
     if uncontrolled:
         lines.append(f"No random-noise control for {', '.join(uncontrolled)}, so some flips there may come")
         lines.append("from any perturbation of that size.")
-    lines += compute_note(summaries, copies or {})
+    lines += compute_note(summaries, copies or {}, mismatched)
     lines += paired_test_lines(clean_by_seed, correct)
     lines += [
         "",
@@ -377,12 +419,17 @@ def markdown_table(
     return "\n".join(lines) + "\n"
 
 
-def compute_note(summaries: Sequence[dict[str, Any]], copies: dict[tuple, set[int]]) -> list[str]:
+def compute_note(
+    summaries: Sequence[dict[str, Any]],
+    copies: dict[tuple, list[int]],
+    mismatched: Sequence[tuple] = (),
+) -> list[str]:
     """Forward/backward passes per image by variant, when spectral is present.
 
     ``steps`` counts optimizer steps; a spectral step costs one pass per copy.
-    ``copies`` comes from the attack logs; a spectral condition they do not cover
-    is counted at :data:`SPECTRAL_DEFAULT_COPIES` and the note says so.
+    ``copies`` is the record of :func:`record_copies`; a spectral condition it
+    does not cover is counted at :data:`SPECTRAL_DEFAULT_COPIES` and the note
+    says so. ``mismatched`` conditions get a warning.
     """
     passes: dict[str, set[int]] = {}
     assumed = False
@@ -392,7 +439,7 @@ def compute_note(summaries: Sequence[dict[str, Any]], copies: dict[tuple, set[in
         variant = split_attack_name(s["attack"])[0]
         per_step = {1}
         if variant == "spectral":
-            per_step = copies.get((s["attack"], s["eps"], int(s["steps"]), int(s["seed"])), set())
+            per_step = set(copies.get((s["model"], s["attack"], s["eps"], int(s["steps"]), int(s["seed"])), ()))
             if not per_step:
                 per_step, assumed = {SPECTRAL_DEFAULT_COPIES}, True
         passes.setdefault(variant, set()).update(int(s["steps"]) * n for n in per_step)
@@ -400,14 +447,22 @@ def compute_note(summaries: Sequence[dict[str, Any]], copies: dict[tuple, set[in
         return []
     listed = ", ".join(f"{variant} {'/'.join(map(str, sorted(n)))}" for variant, n in sorted(passes.items()))
     source = (f"{SPECTRAL_DEFAULT_COPIES}, the #20 default, assumed where the attack logs were not read"
-              if assumed else "as recorded in the attack logs")
-    return [
+              if assumed else f"from the attack logs, as recorded in `{COPIES_FILE}`")
+    lines = [
         "",
         "`steps` counts optimizer steps, not compute. Each spectral step averages the gradient over",
         f"several spectrum-transformed copies ({source}),",
         f"so the forward/backward passes per image are: {listed}.",
         "The variants are not compared at equal compute.",
     ]
+    if mismatched:
+        lines += [
+            f"**Warning:** the attack logs read for this summary give other copies than the rows of "
+            f"{len(mismatched)} spectral condition(s) were made with,",
+            "so those images were re-crafted after evaluation. The rows and this note keep the old",
+            "images' values; evaluate the new images into a new `--out`.",
+        ]
+    return lines
 
 
 def mcnemar_exact(only_a: int, only_b: int) -> float:
@@ -506,11 +561,16 @@ def paired_test_lines(clean_by_seed: dict[tuple[str, int], dict[str, bool]],
     return lines
 
 
-def summarize(out_dir: str | Path, attacks_dir: Optional[str | Path] = None) -> str:
+def summarize(
+    out_dir: str | Path,
+    attacks_dir: Optional[str | Path] = None,
+    refresh: Iterable[tuple] = (),
+) -> str:
     """Write ``summary.csv`` and ``summary.md`` from every ``*.jsonl`` in ``out_dir``.
 
-    With ``attacks_dir``, the spectral ``copies`` for the compute note are read
-    from its attack logs.
+    With ``attacks_dir``, the spectral ``copies`` in its attack logs update
+    ``spectral_copies.json`` (see :func:`record_copies`; ``refresh`` are the
+    conditions whose rows were just written) for the compute note.
     """
     out_dir = Path(out_dir)
     files = sorted(out_dir.glob("*.jsonl"))
@@ -519,8 +579,9 @@ def summarize(out_dir: str | Path, attacks_dir: Optional[str | Path] = None) -> 
     rows = load_results(files)
     summaries = aggregate_rows(rows)
     write_summary_csv(summaries, out_dir / "summary.csv")
-    copies = logged_copies(read_attack_logs(attacks_dir)) if attacks_dir is not None else {}
-    table = markdown_table(rows, summaries, copies)
+    logged = logged_copies(read_attack_logs(attacks_dir)) if attacks_dir is not None else {}
+    copies, mismatched = record_copies(out_dir, rows, logged, refresh)
+    table = markdown_table(rows, summaries, copies, mismatched)
     (out_dir / "summary.md").write_text(table, encoding="utf-8", newline="\n")
     return table
 
@@ -599,8 +660,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             synchronize=torch.cuda.synchronize if cuda else lambda: None, warmup=args.warmup,
         )
 
+    written = {(args.model, i.attack, i.eps, i.steps, i.seed) for i in pending if i.png is not None}
     print()
-    print(summarize(args.out, args.attacks))
+    print(summarize(args.out, args.attacks, refresh=written))
     return 0
 
 

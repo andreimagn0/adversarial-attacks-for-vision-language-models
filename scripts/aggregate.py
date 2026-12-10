@@ -2,7 +2,7 @@
 
 Usage (from repository root), one run directory at a time:
     python3 scripts/aggregate.py results/transfer/ -o results/transfer/summary.csv
-    python3 scripts/aggregate.py results/baseline/clean_qwen2.5-vl-3b.jsonl -o results/baseline/summary.csv
+    python3 scripts/aggregate.py results/transfer/qwen2.5-vl-3b.jsonl -o qwen_transfer_summary.csv
     python3 scripts/aggregate.py results/transfer/ -o results/transfer/summary.csv \\
         --seed-avg-output results/transfer/summary_seed_avg.csv
 

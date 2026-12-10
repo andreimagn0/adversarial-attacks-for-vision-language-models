@@ -329,7 +329,27 @@ class PairedTestTests(TempCase):
                     model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
         table = et.summarize(self.fx.out, self.fx.attacks)
         self.assertIn("passes per image are: pooled 30, spectral 50.", table)
-        self.assertIn("as recorded in the attack logs", table)
+        self.assertIn("from the attack logs, as recorded in `spectral_copies.json`", table)
+        # The record keeps the value without the logs.
+        self.assertIn("passes per image are: pooled 30, spectral 50.", et.summarize(self.fx.out))
+
+    def test_recrafted_copies_warn_and_keep_the_rows_value(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8)
+            self.fx.attack(q, 8, variant="spectral", steps=10, copies=5)
+        et.evaluate(self.fx.items(), red_unless_brighter, load_image=self.fx.load_image,
+                    model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
+        et.summarize(self.fx.out, self.fx.attacks)
+        log = self.fx.attacks / SHARED / "attack_log.jsonl"
+        log.write_text(log.read_text(encoding="utf-8").replace('"copies": 5', '"copies": 40'),
+                       encoding="utf-8")
+        table = et.summarize(self.fx.out, self.fx.attacks)  # nothing re-evaluated
+        self.assertIn("spectral 50.", table)
+        self.assertIn("**Warning:** the attack logs read for this summary give other copies", table)
+        key = (LLAVA, f"embed_spectral@{SHARED}", 8 / 255, 10, 0)
+        table = et.summarize(self.fx.out, self.fx.attacks, refresh={key})  # rows rewritten
+        self.assertIn("spectral 400.", table)
+        self.assertNotIn("**Warning:**", table)
 
     def test_pairs_use_the_clean_run_of_their_seed(self):
         a = (LLAVA, f"embed_pooled@{SHARED}", 8 / 255, 30, 0)
@@ -373,6 +393,22 @@ class MainTests(TempCase):
         self.assertIn("4 rows already done, 2 to run", printed.getvalue())
         attacks = [r.attack for r in load_results([self.fx.out / f"{LLAVA}.jsonl"])]
         self.assertEqual(attacks.count(et.NOISE), 2)
+
+    def test_run_records_the_copies_of_the_rows_it_writes(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8)
+            self.fx.attack(q, 8, variant="spectral", steps=10, copies=5)
+        with mock.patch("src.models.load_model", return_value=StubVLM()), \
+                redirect_stdout(io.StringIO()) as printed:
+            et.main(self.argv())
+            log = self.fx.attacks / SHARED / "attack_log.jsonl"
+            log.write_text(log.read_text(encoding="utf-8").replace('"copies": 5', '"copies": 40'),
+                           encoding="utf-8")
+            et.main(self.argv())
+        record = json.loads((self.fx.out / et.COPIES_FILE).read_text(encoding="utf-8"))
+        self.assertEqual([(e["model"], e["attack"], e["copies"]) for e in record],
+                         [(LLAVA, f"embed_spectral@{SHARED}", [5])])
+        self.assertIn("**Warning:**", printed.getvalue())
 
     def test_bad_image_fails_before_loading_a_model(self):
         self.fx.attack(11, 8)
