@@ -96,9 +96,12 @@ def pinned_refs(args):
 def load_settings(path, model, split):
     """Settings list from a plain list (dev only) or a frozen selection file.
 
-    A frozen file is report_defense_costs' {"selection_split": "dev", "groups": [...]}
-    output; only this model's groups apply. Eval accepts only a frozen file, so a
-    hand-written list cannot put an unselected setting into the held-out run.
+    A frozen file is {"selection_split": "dev", "groups": [...]}, assembled from the
+    per-model selected_defense_settings.json files report_defense_costs writes (which
+    lack selection_split), as configs/selected_defense_settings_2026-12-09.json is.
+    Only this model's groups apply. Eval accepts only that format and records the
+    file's sha256 in the identity; this checks shape and provenance label, not that
+    each setting won selection.
     """
     if path is None:
         if split == "eval":

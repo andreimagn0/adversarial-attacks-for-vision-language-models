@@ -156,5 +156,25 @@ class CleanStudyTests(unittest.TestCase):
                 study.make_defense(setting, 0)
 
 
+    def test_eval_run_binds_frozen_file_and_resumes(self):
+        images = self.root / "images"
+        examples = []
+        for i, color in [(3, 40), (4, 200)]:
+            Image.new("RGB", (336, 336), (color,) * 3).save(images / f"image{i}.jpg")
+            examples.append(VQAExample(i, i, "What color?", ["gray"] * 10, "eval", f"image{i}.jpg"))
+        manifest = self.root / "eval_manifest.json"
+        save_subset_manifest(examples, manifest)
+        committed = study.ROOT / "configs/selected_defense_settings_2026-12-09.json"
+        args = copy.copy(self.args)
+        args.manifest, args.split, args.settings = manifest, "eval", committed
+        args.output = self.root / "eval"
+        expected = 2 * (1 + len(study.load_settings(committed, args.model, "eval")))
+        self.assertEqual(study.run_study(args), expected)
+        identity = json.loads((args.output / "identity.json").read_text())
+        self.assertEqual(identity["settings_source_sha256"], study.sha(committed))
+        self.assertEqual(identity["split"], "eval")
+        self.assertEqual(study.run_study(args), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

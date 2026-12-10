@@ -46,7 +46,7 @@ Clean development accuracy: Qwen 83.6%; LLaVA 81.6%. These are separate from the
 
 `configs/selected_defense_settings_2026-12-09.json` freezes up to two settings per defense and model within a 3 percentage-point clean-accuracy loss budget. Eligible settings rank by lowest accuracy loss, then canonical parameter values. Latency does not drive selection. An eligible setting can remain unselected because two others rank ahead of it.
 
-Conditions run in sequential blocks (baseline first, then each setting), so slow drift between blocks lands in added latency. Treat sub-millisecond differences as noise: for example, JPEG q75 adds 5.83 ms on Qwen but 3.42 ms on LLaVA for the same CPU operation, and Qwen's JPEG costs are not monotonic in quality.
+Conditions run in sequential blocks (baseline first, then each setting), so slow drift between blocks lands in added latency. Treat sub-millisecond differences as noise: for example, JPEG q75 adds 5.762 ms on Qwen but 3.445 ms on LLaVA for the same CPU operation, and Qwen's JPEG costs are not monotonic in quality (q50 3.280, q75 5.762, q90 4.083 ms).
 
 Gaussian sigma 1.5 exceeds the budget on both models (Qwen loses 8.0 pp; LLaVA loses 3.4 pp). LLaVA 4-bit quantization to 4 color bits loses 5.2 pp and is ineligible. Some settings improve Qwen development accuracy; this small development sample does not establish a population-level benefit.
 
