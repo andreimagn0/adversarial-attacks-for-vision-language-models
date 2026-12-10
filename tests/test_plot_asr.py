@@ -40,7 +40,8 @@ class PlotASRTests(unittest.TestCase):
         )
         self.assertEqual(list(series), ["fgsm", "bim", "pgd"])
         self.assertEqual([(round(e, 6), a) for e, a in series["pgd"]], [(2, 0.7), (8, 0.8)])
-        self.assertEqual([(round(e, 6), a) for e, a in series["fgsm"]], [(0, 0.0), (4, 0.4)])
+        # eps 0 is a pipeline check run for one attack only, so it is not plotted.
+        self.assertEqual([(round(e, 6), a) for e, a in series["fgsm"]], [(4, 0.4)])
 
     def test_leaves_out_other_conditions(self):
         series = self.series(

@@ -1,7 +1,8 @@
 """Plot untargeted ASR against eps for FGSM, BIM and PGD with no defense (#18).
 
 Reads the ``summary.csv`` that ``scripts/run_attack.py`` writes. Targeted,
-defended, adaptive and non-default-alpha rows are left out.
+defended, adaptive and non-default-alpha rows are left out, and so is eps 0: it
+is a pipeline check run for one attack, not a point on the attack curves.
 
 Usage (from the repo root):
     uv run python -m scripts.plot_asr                      # the eval sweep
@@ -47,6 +48,8 @@ def load_series(summary: Path) -> Series:
                     or row["adaptive"] != "False" or not row["untargeted_asr"]):
                 continue
             eps = float(row["eps"]) * 255
+            if eps == 0:
+                continue
             line = points.setdefault(row["attack"], {})
             if eps in line:
                 raise ValueError(f"{summary}: two rows for {row['attack']} at eps {eps:g}/255")
