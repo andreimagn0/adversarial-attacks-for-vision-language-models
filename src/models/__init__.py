@@ -60,7 +60,7 @@ MODEL_NAMES = tuple(_LOADERS)
 
 def load_model(name: str, device: str = "cuda:0", seed: int = 0, *,
                revision: str | None = None, processor_revision: str | None = None) -> VLMWrapper:
-    """Load a wrapper by its config name: ``qwen2.5-vl-3b`` or ``llava-1.5-7b-4bit``."""
+    """Load a wrapper by its config name (see ``MODEL_NAMES``)."""
     try:
         loader = _LOADERS[name]
     except KeyError:
