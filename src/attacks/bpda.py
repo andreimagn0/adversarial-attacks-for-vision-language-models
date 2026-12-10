@@ -71,6 +71,9 @@ class BPDADefense:
     def __call__(self, x: Tensor) -> Tensor:
         return self.defend(x)
 
+    def __repr__(self) -> str:
+        return f"BPDADefense({type(self.defense).__name__})"
+
     def describe(self) -> dict[str, Any]:
         """The wrapped defense's description, marked as BPDA (for ``Attack.config``)."""
         return {**describe_defense(self.defense), "gradient": "bpda"}

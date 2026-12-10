@@ -291,6 +291,10 @@ class TestUntargetedLabel(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "shape"):
             loss_fn(vlm.model, StubProcessor(), _image(), "What is it?", "Dog.",
                     "untargeted", defense=lambda x: x[..., :28, :28])
+        unrelated = torch.rand(1, 3, SIDE, SIDE, requires_grad=True)
+        with self.assertRaisesRegex(ValueError, "does not depend on x"):
+            loss_fn(vlm.model, StubProcessor(), _image(), "What is it?", "Dog.",
+                    "untargeted", defense=lambda x: unrelated * 1)
 
 
 class TestLabelMasking(unittest.TestCase):

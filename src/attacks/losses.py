@@ -297,8 +297,13 @@ def loss_fn(
             ce = model(**inputs, labels=labels.to(device), use_cache=False).loss
             objective = ce if mode == "untargeted" else -ce
             # Inside the try: checkpointed layers are recomputed during backward.
-            (grad,) = torch.autograd.grad(objective, x)
+            (grad,) = torch.autograd.grad(objective, x, allow_unused=True)
         finally:
             model.train(was_training)
+        if grad is None:  # only possible with a defense that ignores x
+            raise ValueError(
+                f"defense {type(defense).__name__} output does not depend on x; "
+                "no gradient reaches the image"
+            )
 
     return float(objective.item()), grad.detach()
