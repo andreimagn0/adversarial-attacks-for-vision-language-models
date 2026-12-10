@@ -9,7 +9,9 @@ runs the clean image and every attacked image of each selected example through
 one target model, and appends one #10 result row per image to
 ``<out>/<model>.jsonl``. It then writes ``<out>/summary.csv`` (accuracy and ASR
 from ``scripts/aggregate.py``) and ``<out>/summary.md`` over every model file in
-``<out>``. Load one model per process.
+``<out>``. Load one model per process. ``summary.md`` also lists exact McNemar
+tests between the conditions of each model and eps, and flags differences that
+could be chance.
 
 Row conventions (the schema has no surrogate or variant field):
 
@@ -45,6 +47,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 import statistics
 import time
@@ -76,6 +79,13 @@ SHARED_ENCODER = {"llava-1.5-7b-4bit": "clip-vit-large-patch14-336"}
 
 CLEAN = "none"
 NOISE = "random_noise"
+# A row counts as correct at this VQA accuracy, as in the aggregator's ASR.
+CORRECT_AT = 1.0
+# Paired tests at or above this p-value are reported as possibly chance.
+ALPHA = 0.05
+# Spectrum-transformed copies per spectral step when the attack log does not say
+# otherwise (#20). The result schema has no field for it.
+SPECTRAL_DEFAULT_COPIES = 20
 LOG_FIELDS = ("example_id", "surrogate", "variant", "eps_255", "steps", "seed", "png")
 
 
@@ -278,11 +288,14 @@ def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]
     """One line per attacked or noise condition, plus the clean accuracy of each model."""
     clean: dict[str, dict[str, float]] = {}
     ids: dict[tuple, list[str]] = {}
+    correct: dict[tuple, dict[str, bool]] = {}
     for row in rows:
         if row.attack == CLEAN:
             clean.setdefault(row.model, {})[row.example_id] = row.vqa_acc
         else:
-            ids.setdefault((row.model, row.attack, row.eps, row.steps, row.seed), []).append(row.example_id)
+            key = (row.model, row.attack, row.eps, row.steps, row.seed)
+            ids.setdefault(key, []).append(row.example_id)
+            correct.setdefault(key, {})[row.example_id] = row.vqa_acc >= CORRECT_AT
 
     lines = ["# Transfer of CLIP-crafted attacks (#21)", ""]
     for model, accs in sorted(clean.items()):
@@ -318,6 +331,8 @@ def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]
     if uncontrolled:
         lines.append(f"No random-noise control for {', '.join(uncontrolled)}, so some flips there may come")
         lines.append("from any perturbation of that size.")
+    lines += compute_note(summaries)
+    lines += paired_test_lines(clean, correct)
     lines += [
         "",
         "Paredes La Torre et al. report 66.9% ASR for their spectral attack (as cited in #21). They",
@@ -325,6 +340,95 @@ def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]
         "figure is not directly comparable to the numbers above.",
     ]
     return "\n".join(lines) + "\n"
+
+
+def compute_note(summaries: Sequence[dict[str, Any]]) -> list[str]:
+    """Forward/backward passes per image by variant, when spectral is present.
+
+    ``steps`` counts optimizer steps; a spectral step costs one pass per copy.
+    """
+    passes: dict[str, set[int]] = {}
+    for s in summaries:
+        if s["attack"] in (CLEAN, NOISE):
+            continue
+        variant = split_attack_name(s["attack"])[0]
+        per_step = SPECTRAL_DEFAULT_COPIES if variant == "spectral" else 1
+        passes.setdefault(variant, set()).add(int(s["steps"]) * per_step)
+    if "spectral" not in passes or len(passes) < 2:
+        return []
+    listed = ", ".join(f"{variant} {'/'.join(map(str, sorted(n)))}" for variant, n in sorted(passes.items()))
+    return [
+        "",
+        "`steps` counts optimizer steps, not compute. Each spectral step averages the gradient over",
+        f"{SPECTRAL_DEFAULT_COPIES} spectrum-transformed copies (the #20 default; the rows do not record it), so the",
+        f"forward/backward passes per image are: {listed}.",
+        "The variants are not compared at equal compute.",
+    ]
+
+
+def mcnemar_exact(only_a: int, only_b: int) -> float:
+    """Two-sided exact McNemar p-value from the two discordant counts."""
+    n = only_a + only_b
+    if n == 0:
+        return 1.0
+    tail = sum(math.comb(n, k) for k in range(min(only_a, only_b) + 1)) / 2 ** n
+    return min(1.0, 2 * tail)
+
+
+def condition_label(attack: str) -> str:
+    if attack == NOISE:
+        return "random noise"
+    variant, surrogate = split_attack_name(attack)
+    return f"{variant} ({surrogate})"
+
+
+def paired_test_lines(clean: dict[str, dict[str, float]], correct: dict[tuple, dict[str, bool]]) -> list[str]:
+    """Markdown section: exact McNemar tests between conditions of one model and eps.
+
+    Each attack is compared with every later attack and with the noise control,
+    on the images that were correct when clean and that both conditions cover. A
+    discordant image is flipped by one condition and not the other.
+    """
+    groups: dict[tuple[str, float], list[tuple]] = {}
+    for key in correct:
+        groups.setdefault((key[0], key[2]), []).append(key)
+
+    table, chance = [], []
+    for (model, eps), keys in sorted(groups.items()):
+        keys.sort(key=lambda k: (k[1] == NOISE, k))
+        clean_correct = {i for i, acc in clean.get(model, {}).items() if acc >= CORRECT_AT}
+        for index, a in enumerate(keys):
+            if a[1] == NOISE:
+                continue
+            for b in keys[index + 1:]:
+                shared = clean_correct & correct[a].keys() & correct[b].keys()
+                only_a = sum(1 for i in shared if not correct[a][i] and correct[b][i])
+                only_b = sum(1 for i in shared if correct[a][i] and not correct[b][i])
+                p = mcnemar_exact(only_a, only_b)
+                shown = "<0.001" if p < 0.001 else f"{p:.3f}"
+                label_a, label_b = condition_label(a[1]), condition_label(b[1])
+                table.append(f"| {model} | {eps * 255:g}/255 | {label_a} | {label_b} | "
+                             f"{len(shared)} | {only_a} | {only_b} | {shown} |")
+                if p >= ALPHA:
+                    against = "random noise" if b[1] == NOISE else label_b
+                    chance.append(f"- {model}, {eps * 255:g}/255: {label_a} against {against}, "
+                                  f"p = {p:.2f} ({only_a} vs {only_b} images).")
+    if not table:
+        return []
+    lines = [
+        "",
+        "## Paired tests",
+        "",
+        "Exact two-sided McNemar test on the clean-correct images both conditions cover: does A",
+        "flip more of them than B?",
+        "",
+        "| Target | eps | A | B | Images | Flipped by A only | Flipped by B only | p |",
+        "|---|---|---|---|---|---|---|---|",
+        *table,
+    ]
+    if chance:
+        lines += ["", f"Differences that could be chance at this sample size (p >= {ALPHA:g}):", "", *chance]
+    return lines
 
 
 def summarize(out_dir: str | Path) -> str:

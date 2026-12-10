@@ -249,6 +249,43 @@ class NoiseSummaryTests(TempCase):
         self.assertIn(f"No random-noise control for {QWEN},", table)
 
 
+class PairedTestTests(TempCase):
+    def test_mcnemar_exact_known_values(self):
+        self.assertEqual(et.mcnemar_exact(0, 0), 1.0)
+        self.assertAlmostEqual(et.mcnemar_exact(5, 0), 2 / 32)
+        self.assertAlmostEqual(et.mcnemar_exact(12, 20), 0.2153, places=4)
+        self.assertAlmostEqual(et.mcnemar_exact(17, 4), 0.0072, places=4)
+        self.assertEqual(et.mcnemar_exact(3, 7), et.mcnemar_exact(7, 3))
+        self.assertEqual(et.mcnemar_exact(4, 4), 1.0)
+
+    def test_attack_no_better_than_noise_is_flagged(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8)
+        items = et.build_items(self.fx.examples, et.read_attack_logs(self.fx.attacks),
+                               self.fx.attacks, noise_control=True)
+        et.evaluate(items, red_unless_brighter, load_image=self.fx.load_image,
+                    model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
+        table = et.summarize(self.fx.out)
+        self.assertIn(f"| {LLAVA} | 8/255 | pooled ({SHARED}) | random noise | 2 | 0 | 0 | 1.000 |", table)
+        self.assertIn(f"- {LLAVA}, 8/255: pooled ({SHARED}) against random noise, p = 1.00 (0 vs 0 images).",
+                      table)
+
+    def test_compute_note_only_when_spectral_is_present(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8)
+        et.evaluate(self.fx.items(), red_unless_brighter, load_image=self.fx.load_image,
+                    model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
+        self.assertNotIn("counts optimizer steps", et.summarize(self.fx.out))
+        for q in (11, 22):
+            self.fx.attack(q, 8, variant="spectral", steps=10)
+        et.evaluate([i for i in self.fx.items() if i.attack.startswith("embed_spectral")],
+                    red_unless_brighter, load_image=self.fx.load_image,
+                    model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
+        table = et.summarize(self.fx.out)
+        self.assertIn("forward/backward passes per image are: pooled 30, spectral 200.", table)
+        self.assertIn(f"| {LLAVA} | 8/255 | pooled ({SHARED}) | spectral ({SHARED}) | 2 | 0 | 0 | 1.000 |", table)
+
+
 class MainTests(TempCase):
     def argv(self, *extra):
         return ["--model", LLAVA, "--attacks", str(self.fx.attacks), "--out", str(self.fx.out),
