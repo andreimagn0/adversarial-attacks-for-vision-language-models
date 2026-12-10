@@ -9,7 +9,8 @@ $$g_t = \frac{1}{k}\sum_{i=1}^{k} \nabla_x L(T_i(x_t)), \qquad x_{t+1} = \mathrm
 
 - **Random resizing and padding (`RandomResizePadDefense`):** each sample is a
   fresh draw of the transform. Default `eot_samples = 5`, to fit the compute
-  budget.
+  budget. A defense counts as random if it has `reset_seed`, so a degenerate
+  setting such as `scale_range=(1.0, 1.0)` still gets 5 (identical) samples.
 - **Gaussian blur (`GaussianBlurDefense`):** deterministic and differentiable,
   so it is in the forward pass and attacked through its real gradient, with
   `eot_samples = 1` (the default for deterministic defenses). More samples of a
@@ -20,7 +21,9 @@ $$g_t = \frac{1}{k}\sum_{i=1}^{k} \nabla_x L(T_i(x_t)), \qquad x_{t+1} = \mathrm
   the mean over its samples.
 - **Untargeted label:** `attack.label()` returns the model's prediction on the
   *defended* clean image; for a random defense, on the first draw of the
-  attack's sequence (see Reproducibility).
+  attack's sequence (see Reproducibility). That draw is not the one the
+  evaluation applies, so for a few images the label can differ from the
+  defended clean prediction that ASR is scored against.
 - **Checks when the attack is built:** JPEG and bit depth detach their output
   and are refused (use `BPDAPGD`, #27), as is a `BPDADefense`. Plain `PGD` and
   `BPDAPGD` still refuse random defenses; only `EOTPGD` accepts them

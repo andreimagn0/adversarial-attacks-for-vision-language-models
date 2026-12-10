@@ -80,15 +80,17 @@ def _patched():
 
 
 def _per_draw_grads(defense, x, seed, k):
-    """Gradients of k consecutive draws of ``defense`` reseeded with ``seed``."""
+    """Gradients and objectives of k consecutive draws of ``defense`` reseeded with ``seed``."""
     ref = copy.deepcopy(defense)
     ref.reset_seed(seed)
-    grads = []
+    grads, objectives = [], []
     for _ in range(k):
         x_in = x.clone().requires_grad_(True)
-        (grad,) = torch.autograd.grad(_objective(ref.defend(x_in)), x_in)
+        obj = _objective(ref.defend(x_in))
+        (grad,) = torch.autograd.grad(obj, x_in)
         grads.append(grad)
-    return grads
+        objectives.append(obj.item())
+    return grads, objectives
 
 
 class EOTGradientTests(unittest.TestCase):
@@ -103,10 +105,11 @@ class EOTGradientTests(unittest.TestCase):
             grad = attack.gradient(x, "q", "a")
         self.assertEqual(mocked.call_count, 5)
 
-        draws = _per_draw_grads(defense, x, seed=eot_seed(3), k=5)
+        draws, objectives = _per_draw_grads(defense, x, seed=eot_seed(3), k=5)
         self.assertFalse(all(torch.equal(draws[0], g) for g in draws[1:]))
         torch.testing.assert_close(grad, torch.stack(draws).mean(0))
         self.assertEqual(len(attack.losses), 1)  # one mean loss per step
+        self.assertAlmostEqual(attack.losses[0], sum(objectives) / 5, places=4)
 
     def test_blur_uses_its_real_gradient_with_one_sample(self):
         x = torch.rand(SHAPE)
