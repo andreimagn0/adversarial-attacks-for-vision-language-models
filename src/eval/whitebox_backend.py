@@ -99,6 +99,8 @@ def build_defense(defense_cfg: Optional[dict[str, Any]], seed: int) -> Optional[
 SOURCE_GLOBS = (
     "src/eval/whitebox_backend.py",
     "src/eval/vqa_metric.py",
+    "src/eval/runner.py",  # per-example seeds and image cache keys
+    "src/models/__init__.py",  # load_model routing and revision resolution
     "src/attacks/__init__.py",
     "src/attacks/attack.py",
     "src/attacks/losses.py",

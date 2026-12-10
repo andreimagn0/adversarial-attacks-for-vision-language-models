@@ -75,6 +75,15 @@ class WhiteboxGridTests(unittest.TestCase):
             [by_name[f"pgd_eps{e}_std"]["attack"]["steps"] for e in (2, 4, 8)], [10, 10, 10]
         )
 
+    def test_duplicate_run_names_are_refused(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        grid = yaml.safe_load((repo_root / "configs" / "whitebox_grid.yaml").read_text())
+        grid["standard_attacks"].append(
+            {"name": "pgd", "steps": 20, "eps_list": [8 / 255], "params": {"target": None}}
+        )
+        with self.assertRaisesRegex(ValueError, "pgd_eps8_std"):
+            expand_grid_configs(grid)
+
     def test_eot_samples_go_to_the_eot_family_only(self):
         repo_root = Path(__file__).resolve().parent.parent
         grid = yaml.safe_load((repo_root / "configs" / "whitebox_grid.yaml").read_text())
@@ -126,6 +135,35 @@ class WhiteboxGridTests(unittest.TestCase):
             written = run(cfg, backend, tmp / "out", warmup=0)
             self.assertEqual(written, 2)
             self.assertTrue((tmp / "out" / "results.jsonl").exists())
+
+            # The fingerprint changes with the image pixels and with the answers,
+            # so a changed subset cannot resume an old run.
+            base_fp = backend.examples(cfg)[0]["fingerprint"]
+            Image.new("RGB", (336, 336), color=(120, 20, 20)).save(
+                img_dir / examples[0].image_filename
+            )
+            self.assertNotEqual(backend.examples(cfg)[0]["fingerprint"], base_fp)
+            Image.new("RGB", (336, 336), color=(20, 20, 20)).save(
+                img_dir / examples[0].image_filename
+            )
+            self.assertEqual(backend.examples(cfg)[0]["fingerprint"], base_fp)
+            with mock.patch("src.eval.whitebox_backend.load_subset_manifest",
+                            return_value=[examples[0].__class__(**{
+                                **examples[0].__dict__, "answers": ["dog"] * 10})]):
+                self.assertNotEqual(backend.examples(cfg)[0]["fingerprint"], base_fp)
+
+            # The clean run's "image" must be the clean image itself (eps = 0).
+            clean_attack = {"name": "none", "eps": 0.0, "steps": 0, "params": {}}
+            ex = backend.examples(cfg)[0]
+            same, changed = tmp / "same.png", tmp / "changed.png"
+            x_clean = backend._clean_tensor(ex)
+            backend.save_png(x_clean, same)
+            backend.validate_png(same, ex, clean_attack)
+            x_changed = x_clean.clone()
+            x_changed[..., 0, 0] += 1 / 255
+            backend.save_png(x_changed, changed)
+            with self.assertRaises(ValueError):
+                backend.validate_png(changed, ex, clean_attack)
 
             # A targeted config carries its target to every example, and scoring
             # reports whether the prediction hit it.
@@ -503,6 +541,8 @@ class RunGridMainTests(unittest.TestCase):
             "uv.lock",
             "src/eval/whitebox_backend.py",
             "src/eval/vqa_metric.py",
+            "src/eval/runner.py",
+            "src/models/__init__.py",
             "src/models/base.py",
             "src/models/preprocess.py",
             "src/models/qwen.py",
@@ -518,6 +558,19 @@ class RunGridMainTests(unittest.TestCase):
         # The backend refuses to load a model from an unpinned provenance.
         with self.assertRaisesRegex(ValueError, "40-hex"):
             WhiteboxBackend({"provenance": "label-v1", "model": "qwen2.5-vl-3b", "seed": 0})
+
+    def test_source_hash_refuses_an_entry_that_matches_no_file(self):
+        from src.eval import whitebox_backend
+
+        with mock.patch.object(whitebox_backend, "SOURCE_GLOBS",
+                               whitebox_backend.SOURCE_GLOBS + ("src/attacks/renamed.py",)):
+            with self.assertRaisesRegex(FileNotFoundError, "renamed"):
+                whitebox_backend.source_sha256()
+
+    def test_grid_yaml_pins_the_model_commit(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        grid = yaml.safe_load((repo_root / "configs" / "whitebox_grid.yaml").read_text())
+        self.assertRegex(grid["model_revision"], r"^[0-9a-f]{40}$")
 
     def test_backend_loads_exactly_the_pinned_commits(self):
         from unittest import mock

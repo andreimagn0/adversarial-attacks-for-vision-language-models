@@ -6,10 +6,11 @@ model: qwen2.5-vl-3b
 vision_encoder: qwen2.5-vl
 backend: src.eval.whitebox_backend:create
 provenance: qwen2.5-vl-3b-bf16-whitebox-grid-v1  # label; the script adds model commits + source hashes
-# Optional: pin the model and processor revisions (branch, tag or commit). Default:
-# the hub's main, resolved to a commit when the run starts. processor_revision
-# defaults to model_revision. Unknown top-level keys are rejected.
-# model_revision: <40-hex commit>
+# Model and processor revisions (branch, tag or commit). Pinned to the commit #22
+# and #23 used, so results are comparable and a moving hub main cannot stop a
+# multi-day run from resuming. processor_revision defaults to model_revision.
+# Unknown top-level keys are rejected.
+model_revision: 66285546d2b821cf421d4f5eb2576359d3770cd3
 # processor_revision: <40-hex commit>
 subset: data/subset_vqav2.json
 seed: 42

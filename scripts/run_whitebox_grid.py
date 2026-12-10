@@ -169,6 +169,11 @@ def expand_grid_configs(
             validate_config(cfg)
             configs.append((f"{adaptive_atk['name']}_eps{eps_tag}_adaptive_{family}", cfg))
 
+    names = [name for name, _ in configs]
+    duplicates = sorted({name for name in names if names.count(name) > 1})
+    if duplicates:  # two configs would share a run directory
+        raise ValueError(f"duplicate run names {duplicates}; e.g. one attack listed twice "
+                         "at the same eps with different steps")
     return configs
 
 
