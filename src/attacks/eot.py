@@ -45,7 +45,7 @@ from typing import Any, Optional, Sequence
 import torch
 from torch import Tensor
 
-from .attack import _nested_defenses
+from .attack import _nested_defenses, check_defense
 from .pgd import DEFAULT_STEPS, PGD
 
 DEFAULT_EOT_SAMPLES = 5  # k for random defenses (#28 compute budget)
@@ -54,11 +54,12 @@ DEFAULT_EOT_SAMPLES = 5  # k for random defenses (#28 compute budget)
 def eot_seed(seed: int, index: int = 0) -> int:
     """Seed for the draws of the ``index``-th random defense of an attack with ``seed``.
 
-    A 63-bit hash, so it does not coincide with the small seeds a runner gives
-    its own (evaluation) defenses.
+    A 32-bit hash (torch's CPU generator only uses the low 32 bits of a
+    seed), so it does not coincide with the small seeds a runner gives its own
+    (evaluation) defenses: for attack seeds 0 to 9999 it is never below 10**4.
     """
     digest = hashlib.sha256(f"eot/{seed}/{index}".encode()).digest()
-    return int.from_bytes(digest[:8], "big") >> 1
+    return int.from_bytes(digest[:4], "big")
 
 
 def _random_defenses(defense: Any) -> list[Any]:
@@ -104,6 +105,8 @@ class EOTPGD(PGD):
                 "EOTPGD attacks a defense through its real gradient; pass the raw "
                 "defense, and use BPDAPGD for JPEG or bit depth"
             )
+        # Before the eot_samples checks, so JPEG is told to use BPDA.
+        check_defense(defense, allow_random=True)
         is_random = bool(_random_defenses(defense))
         if eot_samples is None:
             eot_samples = DEFAULT_EOT_SAMPLES if is_random else 1

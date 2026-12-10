@@ -37,7 +37,7 @@ which images ran before or on whether `label()` was called first, and a resumed
 run repeats it. As with PGD's random start, every image sees the same sequence
 of draws, and `label()` uses the first of them.
 
-The draws are seeded with `eot_seed(seed)`, a 63-bit hash of the attack `seed`,
+The draws are seeded with `eot_seed(seed)`, a 32-bit hash of the attack `seed`,
 not the seed itself. A runner that seeds its evaluation defense with the same
 run seed (as PR #72 does) would otherwise score `x_adv` on exactly the attack's
 first EOT sample instead of a draw the attack has not seen.

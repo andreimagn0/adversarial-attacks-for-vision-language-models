@@ -103,13 +103,16 @@ class EOTGradientTests(unittest.TestCase):
         attack._reseed()
         with _patched() as mocked:
             grad = attack.gradient(x, "q", "a")
-        self.assertEqual(mocked.call_count, 5)
+            next_grad = attack.gradient(x, "q", "a")  # the next step: fresh draws
+        self.assertEqual(mocked.call_count, 10)
 
-        draws, objectives = _per_draw_grads(defense, x, seed=eot_seed(3), k=5)
-        self.assertFalse(all(torch.equal(draws[0], g) for g in draws[1:]))
-        torch.testing.assert_close(grad, torch.stack(draws).mean(0))
-        self.assertEqual(len(attack.losses), 1)  # one mean loss per step
-        self.assertAlmostEqual(attack.losses[0], sum(objectives) / 5, places=4)
+        draws, objectives = _per_draw_grads(defense, x, seed=eot_seed(3), k=10)
+        self.assertFalse(all(torch.equal(draws[0], g) for g in draws[1:5]))
+        torch.testing.assert_close(grad, torch.stack(draws[:5]).mean(0))
+        torch.testing.assert_close(next_grad, torch.stack(draws[5:]).mean(0))
+        self.assertFalse(torch.equal(grad, next_grad))
+        self.assertEqual(len(attack.losses), 2)  # one mean loss per step
+        self.assertAlmostEqual(attack.losses[0], sum(objectives[:5]) / 5, places=4)
 
     def test_blur_uses_its_real_gradient_with_one_sample(self):
         x = torch.rand(SHAPE)
@@ -269,6 +272,9 @@ class EOTDefenseCheckTests(unittest.TestCase):
                     EOTPGD(_DummyVLM(), eps=EPS, defense=BPDADefense(defense))
         with self.assertRaises(TypeError):
             EOTPGD(_DummyVLM(), eps=EPS, defense=None)
+        # The BPDA advice wins over the eot_samples one.
+        with self.assertRaisesRegex(ValueError, "BPDA"):
+            EOTPGD(_DummyVLM(), eps=EPS, defense=JPEGDefense(quality=75), eot_samples=5)
 
     def test_bad_eot_samples_refused(self):
         for bad in (0, -1, 2.0, True, "5"):
