@@ -21,7 +21,7 @@ import matplotlib
 matplotlib.use("Agg")  # write files only; no display on JupyterHub scripts
 import matplotlib.pyplot as plt
 
-DEFAULT_SUMMARY = Path("results/attacks/eval/qwen2.5-vl-3b/summary.csv")
+DEFAULT_SUMMARY = Path("results/attacks/eval/qwen2.5-vl-3b/summary.csv") # default is qwen on the eval (held out) set
 
 # attack -> (label, color, marker). Fixed per attack; markers survive grayscale print.
 STYLES = {

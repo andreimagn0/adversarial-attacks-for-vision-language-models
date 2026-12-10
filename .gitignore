@@ -43,3 +43,4 @@ hf_cache/
 !configs/.gitkeep
 !scripts/.gitkeep
 !notebooks/.gitkeep
+!results/whitebox_sweep/
