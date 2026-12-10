@@ -102,6 +102,13 @@ the identity too. Cached-revision helpers remain for legacy injected wrappers
 and surrogate diagnostics, rather than deciding which weights a pinned loader
 uses. `model.json` keeps the first run's model and environment metadata.
 
+Without `--revision` or `--processor-revision`, a rerun into an existing output
+directory reuses the commits pinned in that directory's `run.json`, so a resume
+neither contacts the Hub nor fails when the default branch has moved. A new
+output directory resolves the default branch when it starts, so separate epsilon
+directories started at different times can pin different commits. For a study,
+resolve the commit once and pass it as `--revision` to every evaluate command.
+
 A complete resume still loads no VLM weights. For pending work, the backend
 loads lazily during warmup or the runner's pre-timer synchronization call, so
 `--warmup 0` latency excludes model loading. The backend factory itself does not

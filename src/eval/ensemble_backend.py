@@ -147,7 +147,7 @@ class EnsembleBackend:
             expected = expected_revision(self.config)
             actual = getattr(getattr(getattr(self.wrapper, "model", None), "config", None), "_commit_hash", None)
             # A pinned loader receives explicit immutable commits. Legacy
-            # injected wrappers have no such loader guarantee; retain Andrei's
+            # injected wrappers have no such loader guarantee; retain the
             # cached-revision verification for that compatibility path.
             try:
                 pinned = "checkpoint" in json.loads(self.config.get("provenance", ""))

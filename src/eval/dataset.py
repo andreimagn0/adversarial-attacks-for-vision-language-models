@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import json
+import os
 from pathlib import Path
 import random
 from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple, Union
 import urllib.request
+import uuid
 
 from PIL import Image
 
@@ -177,11 +179,16 @@ def download_subset_images(
         url = coco_val2014_url(ex.image_id)
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             data = resp.read()
-        temporary = dest.with_suffix(".download")
+        # A per-call name lets processes share images_dir: each publishes only
+        # its own fully written file. "xb" keeps the default umask permissions.
+        temporary = dest.with_name(f"{dest.name}.{os.getpid()}.{uuid.uuid4().hex}.download")
         try:
-            temporary.write_bytes(data)
+            with temporary.open("xb") as handle:
+                handle.write(data)
+            # verify() skips JPEG scan data, so a truncated body would pass it.
+            # Decoding the pixels rejects partial downloads before publication.
             with Image.open(temporary) as image:
-                image.verify()
+                image.load()
             temporary.replace(dest)
         except BaseException:
             temporary.unlink(missing_ok=True)

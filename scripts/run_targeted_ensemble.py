@@ -20,8 +20,7 @@ from PIL import Image
 from src.attacks.surrogates import REGISTRY, load_surrogate
 from src.attacks.targeted_ensemble import TargetedEnsembleAttack, image_targets, save_adversarial_png
 from src.eval.dataset import download_subset_images, load_subset_manifest
-from src.eval.ensemble_backend import (EnsembleBackend, cached_revision, file_hash,
-                                       model_id_for, validate_pixels)
+from src.eval.ensemble_backend import EnsembleBackend, cached_revision, file_hash, validate_pixels
 from src.eval.runner import _atomic_json, canonical, digest, run
 from src.eval.vqa_metric import normalize_answer
 from src.models.preprocess import load_png, save_adv_png
@@ -222,11 +221,30 @@ def generate(args):
     print(f"Completed {len(records)} examples; manifest: {args.output / 'manifest.json'}", flush=True)
 
 
+def recorded_checkpoint(output, model):
+    """Model and processor commits an existing run in ``output`` pinned, if any."""
+    try:
+        config = json.loads((Path(output) / "run.json").read_text())["config"]
+        checkpoint = json.loads(config["provenance"])["checkpoint"]
+        if config["model"] == model:
+            return checkpoint["revision"], checkpoint["processor_revision"]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def evaluation_config(args):
     from src.models import resolve_model_revisions
-    checkpoint = resolve_model_revisions(args.model,
-        revision=getattr(args, "revision", None),
-        processor_revision=getattr(args, "processor_revision", None))
+    revision = getattr(args, "revision", None)
+    processor_revision = getattr(args, "processor_revision", None)
+    output = getattr(args, "output", None)
+    # Resuming without explicit pins reuses the run's own commits. Resolving the
+    # default branch again would fail the identity check once the Hub moves on,
+    # and would need the network even when every row is already done.
+    if revision is None and processor_revision is None and output is not None:
+        revision, processor_revision = recorded_checkpoint(output, args.model) or (None, None)
+    checkpoint = resolve_model_revisions(args.model, revision=revision,
+                                         processor_revision=processor_revision)
     manifest = json.loads(args.manifest.read_text())
     identity = manifest["identity"]
     if args.eps not in [0, *identity["eps_levels"]]:
