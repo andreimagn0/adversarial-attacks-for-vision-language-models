@@ -14,7 +14,14 @@ compared against. Transfer runs whose latency is not analyzed may pass
 
 Rows are appended to ``--output`` as each example finishes. Re-running the same
 command resumes: example IDs already in the file are skipped. The script refuses
-to append to a file that holds rows from a different condition.
+to append to a file that holds rows from a different condition or split. Rows do
+not record ``--warmup``/``--repetitions``, so resume with the same values.
+
+``random_resize_pad`` is reseeded before each example's first timed call with a
+seed derived from ``--seed`` and the question ID, so the scored transform does
+not depend on warm-up/repetition counts or on where a resumed run restarted.
+The default ``--seed`` is 0, matching ``run_clean_baseline.py``, so defended
+rows pair with the clean baseline in ``src/eval/defense_costs.analyze_costs``.
 
 Usage (from repository root, on a GPU node):
     # Clean + JPEG defense on eval split:
@@ -187,6 +194,8 @@ def validate_run(
         raise ValueError("A non-'none' --attack requires --adv-dir")
     if attack != "none" and (eps <= 0.0 or steps <= 0):
         raise ValueError("Adversarial runs require --eps > 0 and --steps > 0")
+    if attack == "none" and (eps != 0.0 or steps != 0):
+        raise ValueError("Clean runs (--attack none) require --eps 0 and --steps 0")
     if attack == "none" and target_str is not None:
         # Clean rows must have target_hit=None (src/eval/defense_costs.py rejects others).
         raise ValueError("--target is only valid for adversarial runs")
@@ -218,8 +227,16 @@ def run_condition(
     )
 
 
-def existing_example_ids(path: Path, expected: dict[str, Any]) -> set[str]:
-    """Return example IDs already in ``path``; raise if any row is from another condition."""
+def existing_example_ids(
+    path: Path,
+    expected: dict[str, Any],
+    allowed_ids: Optional[set[str]] = None,
+) -> set[str]:
+    """Return example IDs already in ``path``.
+
+    Raises if any row is from another condition, repeats an ID, or (with
+    ``allowed_ids``) has an ID outside the selected split.
+    """
     if not path.exists():
         return set()
     seen: set[str] = set()
@@ -233,8 +250,23 @@ def existing_example_ids(path: Path, expected: dict[str, Any]) -> set[str]:
             )
         if row.example_id in seen:
             raise ValueError(f"{path} has duplicate example_id {row.example_id!r}")
+        if allowed_ids is not None and row.example_id not in allowed_ids:
+            raise ValueError(
+                f"{path} has example_id {row.example_id!r}, which is not in the selected "
+                "split. Use a different --output."
+            )
         seen.add(row.example_id)
     return seen
+
+
+def split_ids(dataset: VQAv2Subset) -> set[str]:
+    """All question IDs of the loaded split, as row ``example_id`` strings."""
+    return {str(dataset.get_metadata(i).question_id) for i in range(len(dataset))}
+
+
+def example_seed(seed: int, question_id: int) -> int:
+    """Per-example RNG seed for stochastic defenses; unique for question IDs < 1e10."""
+    return seed * 10**10 + question_id
 
 
 def _resolve_adv_image(adv_dir: Path, question_id: int) -> Path:
@@ -263,7 +295,7 @@ def evaluate_subset(
     defense_params: Optional[dict[str, Any]] = None,
     target_str: Optional[str] = None,
     adv_dir: Optional[Path] = None,
-    seed: int = 42,
+    seed: int = 0,
     max_examples: Optional[int] = None,
     warmup: int = WARMUP_RUNS,
     repetitions: int = TIMED_REPETITIONS,
@@ -288,7 +320,11 @@ def evaluate_subset(
         steps=steps, defense_name=defense_name, effective_params=effective_params,
         seed=seed, target_str=target_str,
     )
-    done = existing_example_ids(output, condition) if output is not None else set()
+    done = (
+        existing_example_ids(output, condition, split_ids(dataset))
+        if output is not None
+        else set()
+    )
 
     limit = len(dataset) if max_examples is None else min(len(dataset), max_examples)
     pending = [
@@ -324,6 +360,10 @@ def evaluate_subset(
 
     for i, idx in enumerate(pending):
         pixels, question, answers = first if i == 0 else _load(idx)
+        question_id = dataset.get_metadata(idx).question_id
+        if isinstance(defense, RandomResizePadDefense):
+            # Fix the scored (first timed) draw per example; outside the timer.
+            defense.reset_seed(example_seed(seed, question_id))
         latencies: list[float] = []
         first_prediction: Optional[str] = None
         for _ in range(repetitions):
@@ -343,7 +383,7 @@ def evaluate_subset(
             else None
         )
         row = ResultRow(
-            example_id=str(dataset.get_metadata(idx).question_id),
+            example_id=str(question_id),
             prediction=first_prediction,
             vqa_acc=acc,
             target_hit=target_hit,
@@ -377,7 +417,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--defense-param", action="append", default=[])
     parser.add_argument("--target", default=None)
     parser.add_argument("--adv-dir", default=None)
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seed", type=int, default=0,
+                        help="run seed written to each row (default: 0, as run_clean_baseline.py)")
     parser.add_argument("--max-examples", type=int, default=None)
     parser.add_argument("--warmup", type=int, default=WARMUP_RUNS,
                         help=f"untimed runs on the first pending example (default: {WARMUP_RUNS})")
@@ -401,13 +442,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         repetitions=args.repetitions, model_name=model_name,
     )
     _, effective_params = build_defense(args.defense, dict(params), seed=args.seed)
+    dataset = load_vqav2_subset(args.manifest, args.images_dir, split=args.split)
     existing_example_ids(args.output, run_condition(
         model=model_name, vision_encoder=args.vision_encoder, attack=args.attack,
         eps=args.eps, steps=args.steps, defense_name=args.defense,
         effective_params=effective_params, seed=args.seed, target_str=args.target,
-    ))
-
-    dataset = load_vqav2_subset(args.manifest, args.images_dir, split=args.split)
+    ), split_ids(dataset))
     wrapper = (
         load_qwen_7b_4bit(device=args.device, seed=args.seed)
         if args.four_bit

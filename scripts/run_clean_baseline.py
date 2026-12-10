@@ -14,7 +14,10 @@ repetition count as any defended run the baseline is compared against.
 The committed ``results/baseline/clean_*.jsonl`` files predate ``--repetitions``
 and were timed with a single call per example (``--repetitions 1``). Their
 accuracy is unaffected; re-run them before pairing their latency with
-median-of-5 defended rows.
+median-of-5 defended rows. Write the re-run to a fresh ``--output`` (or move the
+old file away first): those files are the default output, and resuming into
+them skips every ID. Rows do not record the repetition count, so never resume a
+file with a different ``--repetitions`` than it was started with.
 
 Resumable: if the output file exists, example IDs already in it are skipped.
 The script refuses to append to a file holding rows from another model, seed,
