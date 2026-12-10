@@ -143,7 +143,9 @@ class GenerationTests(unittest.TestCase):
                          eps=2, output=self.root / "artifacts/eval")
         loads = []
 
-        def load_model(name, device, seed):
+        def load_model(name, device, seed, revision=None):
+            # Pinned, so a newer Hub snapshot cannot replace the identity's one.
+            self.assertEqual(revision, "fixture-revision")
             loads.append(name)
             return FakeVLM()
 

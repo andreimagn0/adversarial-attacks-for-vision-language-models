@@ -128,13 +128,17 @@ class EnsembleBackend:
             torch.cuda.synchronize(self.device)
 
     def load(self):
-        """Load the VLM once and check it is the revision the run identity names."""
+        """Load the VLM once, at the revision the run identity names."""
+        expected = expected_revision(self.config)
         if self.wrapper is None:
             from src.models import load_model
+            # Pin the commit: an unpinned load could fetch a newer Hub snapshot
+            # after run.json already names the cached one, wedging the output.
             self.wrapper = load_model(self.config["model"], device=self.device,
-                                      seed=self.config["seed"])
+                                      seed=self.config["seed"], revision=expected)
+            self._verified = True
         if not self._verified:
-            expected = expected_revision(self.config)
+            # A caller-supplied wrapper must be the revision the identity names.
             if expected is not None:
                 actual = cached_revision(self.wrapper.model_id)
                 if actual != expected:

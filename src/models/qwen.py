@@ -49,13 +49,17 @@ class QwenVL(VLMWrapper):
         return inputs
 
 
-def load_qwen(device: str = "cuda:0", seed: int = DEFAULT_SEED) -> QwenVL:
+def load_qwen(
+    device: str = "cuda:0", seed: int = DEFAULT_SEED, revision: str | None = None
+) -> QwenVL:
     """Load Qwen2.5-VL-3B (bf16, sdpa) frozen and in eval mode."""
     from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration, set_seed
     from transformers.image_processing_utils import SizeDict
 
     set_seed(seed)
-    processor = AutoProcessor.from_pretrained(MODEL_ID)
+    # revision pins a Hub commit; None keeps the default branch.
+    pin = {"revision": revision} if revision else {}
+    processor = AutoProcessor.from_pretrained(MODEL_ID, **pin)
     # Pin min_pixels = max_pixels = 336*336. Passing min_pixels/max_pixels to
     # from_pretrained (as the smoke script does) also works, but transformers 5.23
     # forwards them to every processor call and emits a FutureWarning each time.
@@ -64,6 +68,7 @@ def load_qwen(device: str = "cuda:0", seed: int = DEFAULT_SEED) -> QwenVL:
     )
     model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
         MODEL_ID,
+        **pin,
         dtype=torch.bfloat16,
         attn_implementation="sdpa",
         low_cpu_mem_usage=True,  # team default from #2; a no-op in transformers 5

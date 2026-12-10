@@ -22,13 +22,18 @@ _LOADERS = {
 MODEL_NAMES = tuple(_LOADERS)
 
 
-def load_model(name: str, device: str = "cuda:0", seed: int = 0) -> VLMWrapper:
-    """Load a wrapper by its config name: ``qwen2.5-vl-3b`` or ``llava-1.5-7b-4bit``."""
+def load_model(
+    name: str, device: str = "cuda:0", seed: int = 0, revision: str | None = None
+) -> VLMWrapper:
+    """Load a wrapper by its config name: ``qwen2.5-vl-3b`` or ``llava-1.5-7b-4bit``.
+
+    ``revision`` pins a Hugging Face commit; ``None`` loads the default branch.
+    """
     try:
         loader = _LOADERS[name]
     except KeyError:
         raise ValueError(f"unknown model {name!r}; expected one of {MODEL_NAMES}") from None
-    return loader(device=device, seed=seed)
+    return loader(device=device, seed=seed, revision=revision)
 
 
 __all__ = [

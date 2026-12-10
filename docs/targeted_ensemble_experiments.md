@@ -93,9 +93,9 @@ generation metadata is preserved across resume.
 The evaluation config's provenance binds the VLM's cached HF snapshot revision
 and hashes of the modules evaluation executes, including only the evaluated
 model's wrapper. The revision is resolved from the local cache before the run,
-so a complete resume still loads no VLM, and is checked again after the model
-loads; a different revision stops the run. If the model is not cached yet,
-`evaluate` downloads and loads it first. `model.json` keeps the first run's
+so a complete resume still loads no VLM, and the model is then loaded pinned to
+that commit, so a newer Hub snapshot cannot replace it partway through a run.
+If the model is not cached yet, `evaluate` downloads and loads it first. `model.json` keeps the first run's
 model and environment metadata. Through `scripts/run_experiment.py` the backend
 loads the model before the runner starts timing, so `--warmup 0` latency
 excludes loading.

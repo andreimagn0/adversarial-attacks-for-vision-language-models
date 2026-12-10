@@ -111,6 +111,15 @@ class EnsembleBackendTests(unittest.TestCase):
         load.assert_called_once()
         self.assertIsNotNone(backend.wrapper)
 
+    def test_backend_loads_the_identity_revision(self):
+        config = copy.deepcopy(self.config)
+        config["provenance"] = json.dumps({"model_revision": "abc"})
+        # The cache's default branch has moved on; the pinned load is unaffected.
+        with patch("src.models.load_model", return_value=FakeWrapper()) as load, \
+             patch.object(ensemble_backend, "cached_revision", return_value="newer"):
+            EnsembleBackend(config).load()
+        self.assertEqual(load.call_args.kwargs["revision"], "abc")
+
 
 if __name__ == "__main__":
     unittest.main()
