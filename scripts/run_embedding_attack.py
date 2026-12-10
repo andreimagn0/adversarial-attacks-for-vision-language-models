@@ -155,7 +155,7 @@ def main() -> None:
                 rows.append(row)
         print(f"  {example_id}: done ({len(rows)} new images so far)")
 
-    print(f"\nnew images: {len(rows)} (skipped {len(finished)} already done); log {log_path}")
+    print(f"\nnew images: {len(rows)} (skipped {len(finished & wanted)} already done); log {log_path}")
     for variant in variants:
         for eps_255 in args.eps:
             group = [r for r in rows if r["variant"] == variant and r["eps_255"] == round(float(eps_255), 6)]
