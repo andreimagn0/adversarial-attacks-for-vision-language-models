@@ -191,14 +191,22 @@ class VQAv2Subset:
         images_dir: Union[str, Path] = "data/images/val2014",
         *,
         split: Optional[str] = "eval",
+        limit: Optional[int] = None,
     ) -> None:
+        if limit is not None and limit < 1:
+            raise ValueError(f"limit must be a positive integer or None (got {limit!r})")
         self.manifest_path = Path(manifest_path)
         self.images_dir = Path(images_dir)
         self.split = split
-        self.examples = load_subset_manifest(self.manifest_path, split=split)
+        self.examples = load_subset_manifest(self.manifest_path, split=split)[:limit]
 
     def __len__(self) -> int:
         return len(self.examples)
+
+    def missing_images(self) -> list[Path]:
+        """Return image paths the selected examples need but ``images_dir`` lacks."""
+        paths = dict.fromkeys(self.images_dir / ex.image_filename for ex in self.examples)
+        return [path for path in paths if not path.exists()]
 
     def get_metadata(self, idx: int) -> VQAExample:
         """Return the ``VQAExample`` metadata record for index ``idx``."""
@@ -223,10 +231,15 @@ def load_vqav2_subset(
     images_dir: Union[str, Path] = "data/images/val2014",
     *,
     split: Optional[str] = "eval",
+    limit: Optional[int] = None,
 ) -> VQAv2Subset:
-    """Construct a ``VQAv2Subset`` loader returning ``(image, question, answers)``."""
+    """Construct a ``VQAv2Subset`` loader returning ``(image, question, answers)``.
+
+    ``limit`` keeps only the first ``limit`` examples of the split, in manifest order.
+    """
     return VQAv2Subset(
         manifest_path=manifest_path,
         images_dir=images_dir,
         split=split,
+        limit=limit,
     )

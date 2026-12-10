@@ -13,6 +13,7 @@ import warnings
 
 from scripts.aggregate import aggregate_rows, average_over_seeds
 from src.eval import (
+    OPTIONAL_RESULT_FIELDS,
     RESULT_FIELDS,
     ResultRow,
     append_result,
@@ -107,6 +108,18 @@ class ResultLoggingTests(unittest.TestCase):
             self.assertEqual(loaded[0].defense_params, {"quality": 75})
             self.assertTrue(loaded[1].target_hit)
 
+    def test_optional_target_field(self):
+        self.assertEqual(OPTIONAL_RESULT_FIELDS, ("target",))
+        row = _make_row(attack="pgd_targeted", target_hit=True, target="banana")
+        self.assertEqual(ResultRow.from_dict(json.loads(row.to_json())), row)
+        self.assertIsNone(_make_row().target)
+        # Rows written before the field existed still load, with target None.
+        legacy = {k: v for k, v in _make_row().to_dict().items() if k != "target"}
+        self.assertIsNone(ResultRow.from_dict(legacy).target)
+        for bad in ("", "  ", 3):
+            with self.assertRaises(ValueError):
+                _make_row(target=bad)
+
     def test_validation_rejects_bad_rows(self):
         with self.assertRaises(ValueError):
             _make_row(vqa_acc=1.2)
@@ -191,6 +204,7 @@ class AggregateTests(unittest.TestCase):
                 eps=8 / 255,
                 steps=20,
                 vqa_acc=0.0,
+                target="banana",
                 target_hit=True,
                 latency_ms=11.0,
             ),
@@ -200,6 +214,7 @@ class AggregateTests(unittest.TestCase):
                 eps=8 / 255,
                 steps=20,
                 vqa_acc=0.0,
+                target="banana",
                 target_hit=True,
                 latency_ms=13.0,
             ),
@@ -209,6 +224,7 @@ class AggregateTests(unittest.TestCase):
                 eps=8 / 255,
                 steps=20,
                 vqa_acc=0.0,
+                target="banana",
                 target_hit=False,
                 latency_ms=15.0,
             ),
@@ -243,6 +259,9 @@ class AggregateTests(unittest.TestCase):
         self.assertAlmostEqual(float(pgd_t["targeted_asr"]), 2 / 3, places=5)
         self.assertEqual(pgd_t["targeted_asr_num"], "2")
         self.assertEqual(pgd_t["targeted_asr_denom"], "3")
+        self.assertEqual(pgd_t["targeted_excluded"], "0")
+        self.assertEqual(pgd["targeted_excluded"], "")
+        self.assertEqual(clean["targeted_excluded"], "")
 
     def test_duplicate_example_in_condition_raises(self):
         rows = [_make_row(example_id="1"), _make_row(example_id="1")]
@@ -362,6 +381,89 @@ class CleanBaselineTests(unittest.TestCase):
         rows = _rows({"1": 1.0}) + _rows({"1": 1.0}, vision_encoder="clip-vit-l-336")
         with self.assertRaises(ValueError):
             aggregate_rows(rows)
+
+
+_TGT = {"attack": "pgd_targeted", "eps": 8 / 255, "steps": 20, "target": "banana"}
+
+
+def _clean(preds, **overrides) -> list[ResultRow]:
+    """Clean rows: ``preds`` maps example_id -> clean prediction."""
+    return [_make_row(example_id=eid, prediction=p, **overrides) for eid, p in preds.items()]
+
+
+def _targeted(hits, **overrides) -> list[ResultRow]:
+    """Targeted attack rows: ``hits`` maps example_id -> target_hit."""
+    fields = {**_TGT, **overrides}
+    return [
+        _make_row(example_id=eid, vqa_acc=0.0, target_hit=hit, prediction="banana", **fields)
+        for eid, hit in hits.items()
+    ]
+
+
+class TargetedExclusionTests(unittest.TestCase):
+    def _summary(self, rows, attack="pgd_targeted"):
+        return next(s for s in aggregate_rows(rows) if s["attack"] == attack)
+
+    def test_clean_prediction_equal_to_target_is_excluded(self):
+        # Example 1 already answers the target ("Banana." normalizes to "banana").
+        rows = _clean({"1": "Banana.", "2": "cat", "3": "dog"}) + _targeted(
+            {"1": True, "2": True, "3": False}
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            summary = self._summary(rows)
+        self.assertEqual(summary["targeted_excluded"], "1")
+        self.assertEqual(summary["targeted_asr_num"], "1")
+        self.assertEqual(summary["targeted_asr_denom"], "2")
+        self.assertAlmostEqual(float(summary["targeted_asr"]), 0.5, places=5)
+
+    def test_all_examples_excluded_leaves_asr_empty(self):
+        rows = _clean({"1": "banana"}) + _targeted({"1": True})
+        summary = self._summary(rows)
+        self.assertEqual(summary["targeted_asr"], "")
+        self.assertEqual(summary["targeted_excluded"], "1")
+
+    def test_uses_clean_run_with_same_defense(self):
+        # Undefended, the model already says "banana"; under JPEG it says "apple",
+        # so under JPEG the hit counts.
+        rows = (
+            _clean({"1": "banana"})
+            + _clean({"1": "apple"}, **_JPEG)
+            + _targeted({"1": True}, **_JPEG)
+        )
+        summary = self._summary(rows)
+        self.assertEqual(summary["targeted_excluded"], "0")
+        self.assertEqual(summary["targeted_asr_num"], "1")
+        self.assertEqual(summary["targeted_asr_denom"], "1")
+
+    def test_missing_target_warns_and_excludes_nothing(self):
+        rows = _clean({"1": "banana", "2": "cat"}) + _targeted(
+            {"1": True, "2": False}, target=None
+        )
+        with self.assertWarnsRegex(UserWarning, "no 'target' field"):
+            summary = self._summary(rows)
+        self.assertEqual(summary["targeted_excluded"], "0")
+        self.assertEqual(summary["targeted_asr_denom"], "2")
+
+    def test_missing_baseline_excludes_nothing(self):
+        rows = _clean({"1": "banana"}, seed=0) + _clean({"1": "banana"}, seed=1) + _targeted(
+            {"1": True}, seed=7
+        )
+        with self.assertWarns(UserWarning):
+            summary = self._summary(rows)
+        self.assertEqual(summary["targeted_excluded"], "0")
+        self.assertEqual(summary["targeted_asr_denom"], "1")
+
+    def test_seed_average_reports_exclusions(self):
+        rows = []
+        for seed in (1, 2):
+            rows += _clean({"1": "banana", "2": "cat"}, seed=seed)
+            rows += _targeted({"1": True, "2": seed == 1}, seed=seed)
+        averaged = average_over_seeds(aggregate_rows(rows))
+        tgt = next(a for a in averaged if a["attack"] == "pgd_targeted")
+        self.assertEqual(tgt["targeted_excluded"], "1")
+        # Seed 1: 1/1, seed 2: 0/1 -> mean 0.5.
+        self.assertAlmostEqual(float(tgt["targeted_asr_mean"]), 0.5, places=5)
 
 
 class SeedAverageTests(unittest.TestCase):

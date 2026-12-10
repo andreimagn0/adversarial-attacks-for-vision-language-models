@@ -1,4 +1,3 @@
-import importlib.util
 import os
 import tempfile
 import unittest
@@ -153,26 +152,23 @@ class TestPreprocess(unittest.TestCase):
         self.assertAlmostEqual(check_linf(b, a, 4 / 255), 3.0, places=4)
 
 
-@unittest.skipUnless(importlib.util.find_spec("src.models.base"), "#8 wrappers not merged yet")
 class TestWrapperAgreement(unittest.TestCase):
-    """Runs once #8 is on the branch: both sides must build the same canonical image."""
+    """VLMWrapper.answer(PIL) must start from the same pixels as the attack path."""
 
-    @staticmethod
-    def _agrees(w, h):
-        from src.models.base import prepare_image
+    def test_wrapper_uses_canonicalize(self):
+        from src.models.base import canonical_image, prepare_image
 
-        im = Image.fromarray(np.random.default_rng(5).integers(0, 256, (h, w, 3), dtype=np.uint8))
-        return torch.equal(canonicalize(im).float().div(255), prepare_image(im))
-
-    def test_canonical_image_matches_wrapper(self):
-        # Sizes where rounding and truncating the long side give the same result.
-        for size in ((640, 480), (480, 640), (500, 375), (500, 500), (336, 336)):
-            with self.subTest(size=size):
-                self.assertTrue(self._agrees(*size))
-
-    def test_wrapper_truncates_long_side(self):
-        if not all([self._agrees(*size) for size in ((640, 427), (427, 640), (301, 200))]):
-            self.skipTest("#8 canonical_image still rounds the long side; make it call canonicalize")
+        rng = np.random.default_rng(5)
+        # Includes sizes where rounding the long side would differ from truncating it.
+        for w, h in ((640, 480), (480, 640), (500, 375), (500, 500), (336, 336),
+                     (640, 427), (427, 640), (301, 200), (641, 359)):
+            with self.subTest(size=(w, h)):
+                im = Image.fromarray(rng.integers(0, 256, (h, w, 3), dtype=np.uint8))
+                u8 = canonicalize(im)
+                self.assertTrue(torch.equal(prepare_image(im), u8.float().div(255)))
+                self.assertEqual(
+                    canonical_image(im).tobytes(), u8.permute(1, 2, 0).contiguous().numpy().tobytes()
+                )
 
 
 class TestHFEquivalence(unittest.TestCase):

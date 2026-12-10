@@ -33,7 +33,6 @@ its ``pixel_values`` are discarded. Nothing here loads weights.
 
 from __future__ import annotations
 
-import re
 from collections import Counter
 from typing import Any, Dict, Optional, Sequence, Tuple
 
@@ -41,37 +40,18 @@ import torch
 from PIL import Image
 from torch import Tensor
 
+from src.eval.vqa_metric import normalize_answer
 from src.models.base import question_text
 from src.models.preprocess import MERGE, PATCH, to_qwen_inputs
 
-# Chosen by the owner. A clean prediction that already equals the target must be
-# excluded from targeted ASR; that belongs to #10.
+# Chosen by the owner. Log it in each targeted row's ``target`` field: examples
+# whose clean prediction already equals it are excluded from targeted ASR by
+# ``scripts/aggregate.py``.
 TARGET_STRING = "banana"
 
 END_OF_TURN = "<|im_end|>"
 IGNORE_INDEX = -100
 MODES = ("untargeted", "targeted")
-
-_ARTICLES = {"a", "an", "the"}
-
-
-def _normalize_answer(answer: str) -> str:
-    """Minimal VQA-style normalization of one answer string.
-
-    Lowercases, drops commas between digits, apostrophes and non-decimal
-    periods, turns other punctuation into spaces, collapses whitespace and drops
-    articles (unless nothing else would remain). It does **not** map number words
-    to digits or expand contractions as the official VQA script does.
-
-    TODO(#9): swap for the shared VQA normalizer once it is on main.
-    """
-    text = answer.lower().strip()
-    text = re.sub(r"(?<=\d),(?=\d)", "", text)
-    text = re.sub(r"(?<!\d)\.|\.(?!\d)", "", text)
-    text = re.sub(r"['’]", "", text)
-    text = re.sub(r"[^\w\s.]", " ", text)
-    words = text.split()
-    return " ".join([w for w in words if w not in _ARTICLES] or words)
 
 
 def most_common_answer(human_answers: Sequence[str]) -> str:
@@ -80,15 +60,18 @@ def most_common_answer(human_answers: Sequence[str]) -> str:
     Not the untargeted label any more (see :func:`untargeted_label`); kept as its
     fallback when the clean prediction is empty.
 
-    Returns the **normalized** string; ties go to the answer that occurs first.
-    Answers that normalize to the empty string are ignored.
+    Normalizes with :func:`src.eval.vqa_metric.normalize_answer`, the same
+    normalizer the scorer uses. Returns the **normalized** string; ties go to the
+    answer that occurs first. Answers that normalize to the empty string are
+    ignored, including a lone article such as ``"A"`` (the official script drops
+    articles).
 
     Raises ``TypeError`` for a bare string and ``ValueError`` if no non-empty
     answer remains.
     """
     if isinstance(human_answers, str):
         raise TypeError("human_answers must be a sequence of strings, not one string")
-    normalized = [n for n in map(_normalize_answer, human_answers) if n]
+    normalized = [n for n in map(normalize_answer, human_answers) if n]
     if not normalized:
         raise ValueError("human_answers contains no non-empty answer")
     # Counter keeps first-insertion order and most_common sorts stably.

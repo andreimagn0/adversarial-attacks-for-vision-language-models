@@ -7,8 +7,8 @@ Loading config is the one that passed the #2 smoke test
 
 The returned model is frozen and in ``eval()``. Attack code (#14) may enable
 gradient checkpointing and ``train()`` on the same model, but ``answer`` /
-``generate`` must run in ``eval()``. The differentiable patchify path
-(``pixels_to_qwen``) belongs to #12.
+``generate`` must run in ``eval()``. The differentiable patchify path is
+``src.models.preprocess.to_qwen_inputs`` (#12).
 """
 
 from __future__ import annotations
