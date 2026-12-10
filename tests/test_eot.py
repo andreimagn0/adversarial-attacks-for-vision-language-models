@@ -9,6 +9,7 @@ from unittest.mock import patch
 import torch
 
 from src.attacks import BPDADefense, EOTPGD, PGD
+from src.attacks.eot import eot_seed
 from src.defenses import (
     BitDepthDefense, GaussianBlurDefense, JPEGDefense, RandomResizePadDefense,
 )
@@ -31,6 +32,36 @@ class _Wrapper:
 
     def defend(self, x):
         return self.inner.defend(x)
+
+
+class _Blend:
+    """Random defense whose draws never coincide: blends x toward gray by a random weight."""
+
+    name = "blend"
+    differentiable = True
+
+    def __init__(self, seed=None):
+        self.seed = seed
+        self.reset_seed()
+
+    def reset_seed(self, seed=None):
+        seed = self.seed if seed is None else seed
+        self._gen = None if seed is None else torch.Generator().manual_seed(seed)
+
+    def defend(self, x):
+        weight = torch.rand((), generator=self._gen).item() * 0.5
+        return x * (1 - weight) + 0.5 * weight
+
+
+class _Pair:
+    name = "pair"
+
+    def __init__(self, first, second):
+        self.first = first
+        self.second = second
+
+    def defend(self, x):
+        return self.second.defend(self.first.defend(x))
 
 
 def _objective(defended):
@@ -72,7 +103,7 @@ class EOTGradientTests(unittest.TestCase):
             grad = attack.gradient(x, "q", "a")
         self.assertEqual(mocked.call_count, 5)
 
-        draws = _per_draw_grads(defense, x, seed=3, k=5)
+        draws = _per_draw_grads(defense, x, seed=eot_seed(3), k=5)
         self.assertFalse(all(torch.equal(draws[0], g) for g in draws[1:]))
         torch.testing.assert_close(grad, torch.stack(draws).mean(0))
         self.assertEqual(len(attack.losses), 1)  # one mean loss per step
@@ -90,6 +121,18 @@ class EOTGradientTests(unittest.TestCase):
         _objective(blur.defend(x_ref)).backward()
         torch.testing.assert_close(grad, x_ref.grad)
 
+    def test_half_image_gets_a_half_gradient(self):
+        x = torch.rand(SHAPE).half()
+        attack = EOTPGD(_DummyVLM(), eps=EPS, steps=1, defense=_Blend(), eot_samples=3)
+
+        def _loss16(_m, _p, x_in, _q, _a, _mode, *, defense=None):
+            obj = (defense(x_in).float() * WEIGHTS).sum()
+            (grad,) = torch.autograd.grad(obj, x_in)
+            return float(obj.item()), grad.detach()
+
+        with patch("src.attacks.attack.loss_fn", side_effect=_loss16):
+            self.assertEqual(attack.gradient(x, "q", "a").dtype, torch.float16)
+
     def test_deterministic_defense_refuses_more_samples(self):
         with self.assertRaisesRegex(ValueError, "deterministic"):
             EOTPGD(_DummyVLM(), eps=EPS, defense=GaussianBlurDefense(sigma=1.0), eot_samples=5)
@@ -104,6 +147,7 @@ class EOTGradientTests(unittest.TestCase):
             return float(obj.item()), grad.detach()
 
         with patch("src.attacks.attack.loss_fn", side_effect=_loss64):
+            self.assertEqual(attack.gradient(x, "q", "a").dtype, torch.float64)
             x_adv = attack.run(x, "q", "a")
         self.assertEqual(x_adv.dtype, torch.float64)
 
@@ -151,15 +195,36 @@ class EOTRunTests(unittest.TestCase):
         self.assertTrue(torch.equal(defense.defend(x), expected))
         self.assertEqual(defense.seed, 7)
 
-    def test_label_is_on_the_defended_clean_image(self):
+    def test_label_is_on_the_first_draw_of_the_defended_clean_image(self):
         x = torch.rand(SHAPE)
-        defense = RandomResizePadDefense(scale_range=(0.8, 1.2))
-        attack = self._attack(defense, seed=4)
-        with patch("src.attacks.attack.untargeted_label", return_value="cat") as mocked:
-            self.assertEqual(attack.label(x, "q", ["dog"]), "cat")
+        defense = _Blend()
+        attack = self._attack(defense, seed=4, eot_samples=2)
         ref = copy.deepcopy(defense)
-        ref.reset_seed(4)
-        torch.testing.assert_close(mocked.call_args.args[1], ref.defend(x))
+        ref.reset_seed(eot_seed(4))
+        expected = ref.defend(x)
+        # The runner's order: label, run, label the next image.
+        with _patched(), patch("src.attacks.attack.untargeted_label", return_value="cat") as mocked:
+            self.assertEqual(attack.label(x, "q", ["dog"]), "cat")
+            attack.run(x, "q", "cat")
+            attack.label(x, "q", ["dog"])
+        self.assertEqual(mocked.call_count, 2)
+        for call in mocked.call_args_list:
+            torch.testing.assert_close(call.args[1], expected)
+
+    def test_attack_draws_differ_from_an_evaluation_defense_with_the_run_seed(self):
+        x = torch.rand(SHAPE)
+        for seed in (0, 1, 42):
+            with self.subTest(seed=seed):
+                defense = RandomResizePadDefense(scale_range=(0.5, 1.5), seed=seed)
+                attack = self._attack(defense, seed=seed)
+                # Single draws of a 28x28 image can coincide by chance; the
+                # streams must not: reusing the run seed makes them identical.
+                evaluation = copy.deepcopy(defense)
+                attack._reseed()
+                draws = torch.stack([attack.defense.defend(x) for _ in range(5)])
+                evaluated = torch.stack([evaluation.defend(x) for _ in range(5)])
+                self.assertNotEqual(attack.defense.seed, seed)
+                self.assertFalse(torch.equal(draws, evaluated))
 
     def test_config_records_what_ran(self):
         attack = self._attack(RandomResizePadDefense(seed=None), seed=5)
@@ -168,7 +233,7 @@ class EOTRunTests(unittest.TestCase):
         self.assertEqual(params["seed"], 5)
         self.assertEqual(params["eot_samples"], 5)
         self.assertEqual(params["defense"]["name"], "random_resize_pad")
-        self.assertEqual(params["defense"]["params"]["seed"], 5)
+        self.assertEqual(params["defense"]["params"]["seed"], eot_seed(5))
         self.assertNotIn("defense_gradient", params)
         self.assertEqual(self._attack(GaussianBlurDefense(sigma=1.0)).config()["params"]["eot_samples"], 1)
         self.assertEqual(self._attack(RandomResizePadDefense(), alpha=1 / 255).name, "pgd_alpha1")
@@ -180,6 +245,15 @@ class EOTRunTests(unittest.TestCase):
             first = attack.run(x, "q", "a")
             second = attack.run(x, "q", "a")
         self.assertTrue(torch.equal(first, second))
+
+    def test_nested_random_defenses_get_different_streams(self):
+        x = torch.rand(SHAPE)
+        same = dict(scale_range=(0.5, 1.5), seed=3)
+        attack = self._attack(_Pair(RandomResizePadDefense(**same), RandomResizePadDefense(**same)))
+        attack._reseed()
+        first, second = attack.defense.first, attack.defense.second
+        self.assertEqual((first.seed, second.seed), (eot_seed(0, 0), eot_seed(0, 1)))
+        self.assertFalse(torch.equal(first.defend(x), second.defend(x)))
 
 
 class EOTDefenseCheckTests(unittest.TestCase):

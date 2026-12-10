@@ -28,13 +28,16 @@ $$g_t = \frac{1}{k}\sum_{i=1}^{k} \nabla_x L(T_i(x_t)), \qquad x_{t+1} = \mathrm
 
 ## Reproducibility
 `EOTPGD` keeps its own copy of the defense, so the caller's defense object and
-its RNG are never advanced (the same object can be used to evaluate the
-result). The copy's random defenses are reseeded from the attack `seed` at the
+its RNG are never advanced. The copy's random defenses are reseeded at the
 start of every `run()` and `label()`. A result therefore does not depend on
 which images ran before or on whether `label()` was called first, and a resumed
 run repeats it. As with PGD's random start, every image sees the same sequence
-of draws. `config()` records the seed that drives the draws as the defense's
-`seed`.
+of draws, and `label()` uses the first of them.
+
+The draws are seeded with `eot_seed(seed)`, a 63-bit hash of the attack `seed`,
+not the seed itself. A runner that seeds its evaluation defense with the same
+run seed (as PR #72 does) would otherwise score `x_adv` on exactly the attack's
+first EOT sample instead of a draw the attack has not seen.
 
 ## Usage
 ```python
@@ -51,8 +54,10 @@ is 50 forward/backward passes per image.
 ## Running and logging
 The attack name stays `pgd`, as for `BPDAPGD`. Result rows mark adaptive runs
 with `adaptive=True` and the `defense`/`defense_params` fields; with defense
-`random_resize_pad` or `gaussian_blur`, `adaptive=True` means EOT. `config()`
-adds `params["eot_samples"]` and `params["seed"]` to the defense description.
+`random_resize_pad` or `gaussian_blur`, `adaptive=True` means EOT. In
+`config()["params"]`, `seed` is the attack seed (as for `PGD`), `eot_samples`
+the draws per step, and `defense` the defense description, whose
+`params["seed"]` for a random defense is the `eot_seed` that drove the draws.
 
 `main` ships no backend adapter for the #24 runner yet. The white-box grid
 backend in PR #72 (#29, not merged) builds `EOTPGD` for the

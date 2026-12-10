@@ -19,11 +19,16 @@ refused, since every sample would be identical.
 
 Reproducibility: the attack holds its own copy of the defense, so the caller's
 defense object and its RNG are never advanced. The copy's random defenses are
-reseeded from the attack ``seed`` at the start of every :meth:`EOTPGD.run` and
-:meth:`EOTPGD.label`, so a result does not depend on which images ran before
-or on whether ``label`` was called first, and a resumed run repeats it. As with
-PGD's random start, every image therefore sees the same sequence of draws.
-``label`` labels the first draw of that sequence.
+reseeded at the start of every :meth:`EOTPGD.run` and :meth:`EOTPGD.label`, so
+a result does not depend on which images ran before or on whether ``label`` was
+called first, and a resumed run repeats it. As with PGD's random start, every
+image therefore sees the same sequence of draws. ``label`` labels the first
+draw of that sequence.
+
+The draws are seeded with :func:`eot_seed`, a hash of the attack ``seed``, not
+the seed itself. A runner that seeds the evaluation defense with the same run
+seed would otherwise score ``x_adv`` on exactly the attack's first sample,
+rather than on a draw the attack has not seen.
 
 As in :class:`src.attacks.BPDAPGD`, ``name`` stays ``"pgd"``: result rows tell
 adaptive runs apart by ``adaptive=True`` and the defense fields. With
@@ -34,6 +39,7 @@ this attack; JPEG and bit depth go through BPDA instead.
 from __future__ import annotations
 
 import copy
+import hashlib
 from typing import Any, Optional, Sequence
 
 import torch
@@ -43,6 +49,16 @@ from .attack import _nested_defenses
 from .pgd import DEFAULT_STEPS, PGD
 
 DEFAULT_EOT_SAMPLES = 5  # k for random defenses (#28 compute budget)
+
+
+def eot_seed(seed: int, index: int = 0) -> int:
+    """Seed for the draws of the ``index``-th random defense of an attack with ``seed``.
+
+    A 63-bit hash, so it does not coincide with the small seeds a runner gives
+    its own (evaluation) defenses.
+    """
+    digest = hashlib.sha256(f"eot/{seed}/{index}".encode()).digest()
+    return int.from_bytes(digest[:8], "big") >> 1
 
 
 def _random_defenses(defense: Any) -> list[Any]:
@@ -56,7 +72,7 @@ class EOTPGD(PGD):
     Args:
         vlm, eps, alpha, steps, mode, seed: as in :class:`src.attacks.PGD`
             (default 20 steps, ``alpha = 2.5 * eps / steps``). ``seed`` seeds
-            both the random start and the defense's draws.
+            the random start, and the defense's draws via :func:`eot_seed`.
         defense: a differentiable defense, random (random resize/pad) or
             deterministic (Gaussian blur). JPEG and bit depth detach their
             output: use :class:`src.attacks.BPDAPGD` for those.
@@ -107,13 +123,13 @@ class EOTPGD(PGD):
         self._reseed()
 
     def _reseed(self) -> None:
-        """Restart every random defense's draws from the attack seed.
+        """Restart every random defense's draws from :func:`eot_seed`.
 
         A defense with a ``seed`` attribute is given the seed that drives it,
         so :meth:`config` records the draws that were actually used.
         """
-        for offset, d in enumerate(_random_defenses(self.defense)):
-            seed = self.seed + offset
+        for index, d in enumerate(_random_defenses(self.defense)):
+            seed = eot_seed(self.seed, index)
             if hasattr(d, "seed"):
                 d.seed = seed
             d.reset_seed(seed)
