@@ -22,8 +22,9 @@ Sign convention: :func:`src.attacks.losses.loss_fn` returns an objective to
 and none of them branch on ``mode``. ``mode`` only selects the loss and the
 label (see :meth:`Attack.label`).
 
-Adaptive attacks through a defense (#27) are not handled here yet: the gradient
-is taken through the model's preprocessing only.
+Adaptive attacks can pass an optional ``defense`` callable (such as
+:class:`src.attacks.bpda.BPDADefense` for #27 or a differentiable defense for
+#28) so gradients flow through the preprocessing step inside :func:`loss_fn`.
 """
 
 from __future__ import annotations
@@ -62,6 +63,7 @@ class Attack(ABC):
         alpha: Optional[float] = None,
         steps: int = 1,
         mode: str = "untargeted",
+        defense: Optional[Any] = None,
     ) -> None:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
@@ -77,6 +79,7 @@ class Attack(ABC):
         self.alpha = float(alpha)
         self.steps = steps
         self.mode = mode
+        self.defense = defense
         self.losses: list[float] = []
 
     @abstractmethod
@@ -117,6 +120,7 @@ class Attack(ABC):
 
     def gradient(self, x: Tensor, question: str, answer: str) -> Tensor:
         """Gradient of the objective (to maximize) at ``x``; logs the loss."""
+        kwargs = {"defense": self.defense} if self.defense is not None else {}
         loss, grad = loss_fn(
             self.vlm.model,
             self.vlm.processor,
@@ -124,6 +128,7 @@ class Attack(ABC):
             question,
             answer,
             self.mode,
+            **kwargs,
         )
         self.losses.append(loss)
         return grad

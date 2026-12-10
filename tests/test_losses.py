@@ -254,6 +254,23 @@ class TestUntargetedLabel(unittest.TestCase):
         # The scored tokens are the raw prediction, not its normalized form.
         self.assertEqual(int((vlm.model.seen["labels"] != -100).sum()), len("Dog."))
 
+    def test_loss_fn_applies_defense_before_to_qwen_inputs(self):
+        from src.attacks import BPDADefense
+        from src.defenses import BitDepthDefense
+
+        vlm = StubVLM("Dog.")
+        x = _image()
+        defense = BPDADefense(BitDepthDefense(bits=4))
+        loss_raw, _ = loss_fn(vlm.model, StubProcessor(), x, "What is it?", "Dog.", "untargeted")
+        pv_raw = vlm.model.seen["pixel_values"].clone()
+        loss_def, grad_def = loss_fn(
+            vlm.model, StubProcessor(), x, "What is it?", "Dog.", "untargeted", defense=defense
+        )
+        pv_def = vlm.model.seen["pixel_values"]
+        self.assertFalse(torch.equal(pv_raw, pv_def))
+        self.assertGreater(loss_def, 0)
+        self.assertGreater(grad_def.abs().sum().item(), 0)
+
 
 class TestLabelMasking(unittest.TestCase):
     def test_only_scored_tokens_are_labelled(self):

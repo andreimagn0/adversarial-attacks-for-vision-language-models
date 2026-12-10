@@ -34,7 +34,7 @@ its ``pixel_values`` are discarded. Nothing here loads weights.
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 import torch
 from PIL import Image
@@ -200,6 +200,8 @@ def loss_fn(
     question: str,
     answer: str,
     mode: str,
+    *,
+    defense: Optional[Callable[[Tensor], Tensor]] = None,
 ) -> Tuple[float, Tensor]:
     """Attack objective to **maximize** and its gradient w.r.t. the image.
 
@@ -214,6 +216,8 @@ def loss_fn(
         answer: the model's raw clean prediction from :func:`untargeted_label`
             (``"untargeted"``) or the target string (``"targeted"``).
         mode: ``"untargeted"`` or ``"targeted"``; see the module docstring.
+        defense: optional callable ``(1,3,H,W) -> (1,3,H,W)`` applied in ``[0,1]``
+            pixel space before :func:`to_qwen_inputs` (e.g., ``BPDADefense``).
 
     Returns:
         ``(loss, grad)``: ``loss`` is a Python float, ``+CE`` (untargeted) or
@@ -235,8 +239,9 @@ def loss_fn(
     image_processor = processor.image_processor
 
     with torch.enable_grad():
+        model_in = defense(x) if defense is not None else x
         pixel_values, grid_thw = to_qwen_inputs(
-            x, image_processor.image_mean, image_processor.image_std
+            model_in, image_processor.image_mean, image_processor.image_std
         )
         inputs, labels = _build_inputs(
             processor, question, answer, height, width, score_end=mode == "targeted"
