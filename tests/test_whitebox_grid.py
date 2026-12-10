@@ -281,6 +281,10 @@ class RunGridMainTests(unittest.TestCase):
         self.assertEqual(record["label"], "label-v1")
         self.assertIn("src/eval/whitebox_backend.py", record["source_sha256"])
         self.assertIn("src/attacks/pgd.py", record["source_sha256"])
+        self.assertIn("uv.lock", record["source_sha256"])
+        # Transfer-attack modules the grid never imports do not pin the run.
+        self.assertNotIn("src/attacks/surrogates.py", record["source_sha256"])
+        self.assertEqual(set(record["packages"]), {"torch", "transformers", "pillow"})
         self.assertEqual(pinned_checkpoint({"provenance": provenance})["revision"], commit)
         # The backend refuses to load a model from an unpinned provenance.
         with self.assertRaisesRegex(ValueError, "40-hex"):

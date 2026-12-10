@@ -52,10 +52,14 @@ def pinned_provenance(grid: dict[str, Any]) -> str:
         revision=grid.get("model_revision"),
         processor_revision=grid.get("processor_revision"),
     )
+    from importlib.metadata import version
+
     return canonical({
         "label": grid["provenance"],
         "checkpoint": checkpoint,
         "source_sha256": source_sha256(),
+        # Installed versions, in case the environment does not match uv.lock.
+        "packages": {name: version(name) for name in ("torch", "transformers", "pillow")},
     })
 
 

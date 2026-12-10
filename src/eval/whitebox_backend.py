@@ -83,24 +83,39 @@ def build_defense(defense_cfg: Optional[dict[str, Any]], seed: int) -> Optional[
     )
 
 
-# Modules whose code decides the crafted images, predictions and scores. Their
-# hashes go into the run identity, so after editing any of them the runner
+# Files whose code decides the crafted images, predictions and scores (only the
+# modules the backend imports, plus the dependency lock). Their hashes go into
+# the run identity, so after editing any of them the runner
 # refuses to resume an old output directory: use a new --output-dir.
 SOURCE_GLOBS = (
     "src/eval/whitebox_backend.py",
     "src/eval/vqa_metric.py",
-    "src/attacks/*.py",
+    "src/attacks/__init__.py",
+    "src/attacks/attack.py",
+    "src/attacks/losses.py",
+    "src/attacks/fgsm.py",
+    "src/attacks/bim.py",
+    "src/attacks/pgd.py",
+    "src/attacks/bpda.py",
+    "src/attacks/eot.py",
     "src/defenses/*.py",
     "src/models/base.py",
     "src/models/preprocess.py",
     "src/models/qwen.py",
+    "uv.lock",  # pinned torch/transformers/Pillow: they preprocess, run and JPEG-encode
 )
 _ROOT = Path(__file__).resolve().parents[2]
 
 
 def source_sha256() -> dict[str, str]:
     """``{relative path: sha256}`` for :data:`SOURCE_GLOBS`."""
-    paths = sorted({p for pattern in SOURCE_GLOBS for p in _ROOT.glob(pattern)})
+    paths = set()
+    for pattern in SOURCE_GLOBS:
+        matched = list(_ROOT.glob(pattern))
+        if not matched:  # a renamed module must not silently drop out of the identity
+            raise FileNotFoundError(f"SOURCE_GLOBS entry {pattern!r} matches no file")
+        paths.update(matched)
+    paths = sorted(paths)
     return {
         str(p.relative_to(_ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths
     }
