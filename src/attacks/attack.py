@@ -128,11 +128,15 @@ class Attack(ABC):
 
         Targeted: :data:`TARGET_STRING`. Untargeted: the model's raw clean
         prediction on ``x`` (:func:`untargeted_label`), falling back to the
-        most common human answer if the prediction is empty. Call once per
-        example, before ``run``.
+        most common human answer if the prediction is empty. With a
+        ``defense``, the prediction is on the defended clean image, i.e. what
+        the defended model answers. Call once per example, before ``run``.
         """
         if self.mode == "targeted":
             return TARGET_STRING
+        if self.defense is not None:
+            with torch.no_grad():
+                x = self.defense(x.detach())
         return untargeted_label(self.vlm, x, question, human_answers)
 
     def config(self) -> dict[str, Any]:
@@ -198,5 +202,7 @@ class Attack(ABC):
     def __repr__(self) -> str:
         return (
             f"{type(self).__name__}(eps={self.eps * 255:g}/255, "
-            f"alpha={self.alpha * 255:g}/255, steps={self.steps}, mode={self.mode!r})"
+            f"alpha={self.alpha * 255:g}/255, steps={self.steps}, mode={self.mode!r}"
+            + (f", defense={describe_defense(self.defense)}" if self.defense is not None else "")
+            + ")"
         )

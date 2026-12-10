@@ -73,6 +73,31 @@ class BPDATests(unittest.TestCase):
         with self.assertRaises(TypeError):
             BPDADefense(object())
 
+    def test_rejects_a_defense_that_changes_the_layout(self):
+        class _Crop:
+            def defend(self, x):
+                return x[..., :8, :8]
+
+        x = torch.rand(1, 3, 16, 16, requires_grad=True)
+        with self.assertRaisesRegex(ValueError, "shape"):
+            BPDADefense(_Crop())(x)
+
+    def test_untargeted_label_uses_the_defended_clean_image(self):
+        seen = []
+
+        def _fake_label(vlm, image, question, human_answers=None):
+            seen.append(image)
+            return "dog"
+
+        x = torch.rand(1, 3, 16, 16)
+        bits = BitDepthDefense(bits=3)
+        with patch("src.attacks.attack.untargeted_label", side_effect=_fake_label):
+            self.assertEqual(BPDAPGD(_DummyVLM(), eps=8 / 255, defense=bits).label(x, "q"), "dog")
+            PGD(_DummyVLM(), eps=8 / 255).label(x, "q")
+        torch.testing.assert_close(seen[0], bits.defend(x), rtol=0, atol=0)
+        self.assertFalse(seen[0].requires_grad)
+        self.assertIs(seen[1], x)
+
     def test_bpda_pgd_wraps_the_raw_defense(self):
         jpeg = JPEGDefense(quality=75)
         attack = BPDAPGD(_DummyVLM(), eps=8 / 255, steps=10, seed=3, defense=jpeg)

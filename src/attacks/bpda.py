@@ -30,6 +30,13 @@ class _BPDAStraightThrough(torch.autograd.Function):
     def forward(ctx: Any, x: Tensor, defense: Defense) -> Tensor:  # type: ignore[override]
         with torch.no_grad():
             defended = defense.defend(x.detach())
+        # The identity backward is only valid if the defense keeps the layout.
+        if (defended.shape, defended.dtype, defended.device) != (x.shape, x.dtype, x.device):
+            raise ValueError(
+                f"BPDA needs {type(defense).__name__} to keep shape, dtype and device: "
+                f"got {tuple(defended.shape)} {defended.dtype} {defended.device}, "
+                f"expected {tuple(x.shape)} {x.dtype} {x.device}"
+            )
         return defended
 
     @staticmethod
