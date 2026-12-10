@@ -214,6 +214,15 @@ class EvaluateTests(TempCase):
         with self.assertRaisesRegex(ValueError, "not in the selected split"):
             et.existing_keys(output, model=LLAVA, allowed_ids=["11"])
 
+    def test_refuses_duplicate_rows(self):
+        self.fx.attack(11, 8)
+        output = self.run_eval(self.fx.items())
+        first = output.read_text(encoding="utf-8").splitlines()[0]
+        with output.open("a", encoding="utf-8") as handle:
+            handle.write(first + "\n")
+        with self.assertRaisesRegex(ValueError, "duplicate row"):
+            et.existing_keys(output, model=LLAVA, allowed_ids=["11", "22"])
+
     def test_refuses_another_clean_seed(self):
         self.fx.attack(11, 8)
         output = self.run_eval(self.fx.items())
@@ -294,6 +303,23 @@ class PairedTestTests(TempCase):
         self.assertIn("passes per image are: pooled 30, spectral 200.", table)
         self.assertIn("assumed where the attack logs were not read", table)
         self.assertIn(f"| {LLAVA} | 8/255 | pooled ({SHARED}) | spectral ({SHARED}) | 2 | 0 | 0 | 1.000 |", table)
+
+    def test_runs_that_differ_only_in_seed_are_told_apart(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8, seed=0)
+        output = self.fx.out / f"{LLAVA}.jsonl"
+        et.evaluate(self.fx.items(), red_unless_brighter, load_image=self.fx.load_image,
+                    model=LLAVA, output=output)
+        self.assertNotIn("seed 0)", et.summarize(self.fx.out))
+        for q in (11, 22):
+            self.fx.attack(q, 8, seed=1, shift_255=0)  # a second run whose images do nothing
+        rerun = [i for i in self.fx.items() if i.attack != et.CLEAN and i.seed == 1]
+        et.evaluate(rerun, red_unless_brighter, load_image=self.fx.load_image, model=LLAVA, output=output)
+        table = et.summarize(self.fx.out)
+        self.assertIn(f"| {LLAVA} | {SHARED} | shared | pooled (steps 30, seed 0) | 8/255 |", table)
+        self.assertIn(f"| {LLAVA} | {SHARED} | shared | pooled (steps 30, seed 1) | 8/255 |", table)
+        self.assertIn(f"| pooled ({SHARED}) (steps 30, seed 0) | pooled ({SHARED}) (steps 30, seed 1) | 2 | 2 | 0 |",
+                      table)
 
     def test_compute_note_uses_the_logged_copies(self):
         for q in (11, 22):

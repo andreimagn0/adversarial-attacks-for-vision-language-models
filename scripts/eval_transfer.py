@@ -36,7 +36,8 @@ and ``--seed`` must match the clean rows already there.
 
 A finished row is recognized by example, attack, eps, steps and seed, not by
 image content. After re-crafting attacked images, use a new ``--out``, or the
-old results are kept.
+old results are kept. Attack runs that differ only in steps or seed are kept as
+separate conditions, and ``summary.md`` labels them with both.
 
 Usage (from the repo root, on a GPU session):
     uv run python -m scripts.eval_transfer --model llava-1.5-7b-4bit --attacks results/embedding_attack
@@ -337,15 +338,17 @@ def markdown_table(
         "| Target | Surrogate | Encoder | Variant | eps | n | Accuracy | Clean acc., same images | ASR | Flipped |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
+    suffix = run_suffixes(ids)
     for s in summaries:
         if s["attack"] == CLEAN:
             continue
+        key = (s["model"], s["attack"], s["eps"], s["steps"], s["seed"])
         if s["attack"] == NOISE:
             variant, surrogate, encoder = "-", "random noise", "-"
         else:
             variant, surrogate = split_attack_name(s["attack"])
             encoder = "shared" if SHARED_ENCODER.get(s["model"]) == surrogate else "separate"
-        key = (s["model"], s["attack"], s["eps"], s["steps"], s["seed"])
+        variant += suffix[key]
         same = [clean[s["model"]][i] for i in ids[key] if i in clean.get(s["model"], {})]
         clean_same = f"{100 * statistics.fmean(same):.2f}" if same else "-"
         asr = f"{100 * float(s['untargeted_asr']):.1f}%" if s["untargeted_asr"] else "-"
@@ -416,11 +419,19 @@ def mcnemar_exact(only_a: int, only_b: int) -> float:
     return min(1.0, 2 * tail)
 
 
-def condition_label(attack: str) -> str:
+def run_suffixes(keys: Iterable[tuple]) -> dict[tuple, str]:
+    """`` (steps N, seed S)`` for conditions ``(model, attack, eps, steps, seed)``
+    that share model, attack and eps with another one, else ``""``."""
+    keys = list(keys)
+    runs = Counter((k[0], k[1], k[2]) for k in keys)
+    return {k: f" (steps {k[3]}, seed {k[4]})" if runs[(k[0], k[1], k[2])] > 1 else "" for k in keys}
+
+
+def condition_label(attack: str, suffix: str = "") -> str:
     if attack == NOISE:
-        return "random noise"
+        return f"random noise{suffix}"
     variant, surrogate = split_attack_name(attack)
-    return f"{variant} ({surrogate})"
+    return f"{variant} ({surrogate}){suffix}"
 
 
 def clean_baseline(clean_by_seed: dict[tuple[str, int], dict[str, bool]],
@@ -450,6 +461,7 @@ def paired_test_lines(clean_by_seed: dict[tuple[str, int], dict[str, bool]],
         groups.setdefault((key[0], key[2]), []).append(key)
 
     table, chance, skipped = [], [], 0
+    suffix = run_suffixes(correct)
     for (model, eps), keys in sorted(groups.items()):
         keys.sort(key=lambda k: (k[1] == NOISE, k))
         for index, a in enumerate(keys):
@@ -466,7 +478,7 @@ def paired_test_lines(clean_by_seed: dict[tuple[str, int], dict[str, bool]],
                 only_b = sum(1 for i in shared if correct[a][i] and not correct[b][i])
                 p = mcnemar_exact(only_a, only_b)
                 shown = "<0.001" if p < 0.001 else f"{p:.3f}"
-                label_a, label_b = condition_label(a[1]), condition_label(b[1])
+                label_a, label_b = condition_label(a[1], suffix[a]), condition_label(b[1], suffix[b])
                 table.append(f"| {model} | {eps * 255:g}/255 | {label_a} | {label_b} | "
                              f"{len(shared)} | {only_a} | {only_b} | {shown} |")
                 if p >= ALPHA:
