@@ -139,6 +139,15 @@ class EOTGradientTests(unittest.TestCase):
         with patch("src.attacks.attack.loss_fn", side_effect=_loss16):
             self.assertEqual(attack.gradient(x, "q", "a").dtype, torch.float16)
 
+    def test_blur_matches_plain_pgd_through_the_blur(self):
+        x = torch.rand(SHAPE)
+        kwargs = dict(eps=EPS, steps=10, seed=3)
+        eot = EOTPGD(_DummyVLM(), defense=GaussianBlurDefense(sigma=1.0), **kwargs)
+        pgd = PGD(_DummyVLM(), defense=GaussianBlurDefense(sigma=1.0), **kwargs)
+        with _patched():
+            self.assertTrue(torch.equal(eot.run(x, "q", "a"), pgd.run(x, "q", "a")))
+        self.assertEqual(eot.losses, pgd.losses)
+
     def test_deterministic_defense_refuses_more_samples(self):
         with self.assertRaisesRegex(ValueError, "deterministic"):
             EOTPGD(_DummyVLM(), eps=EPS, defense=GaussianBlurDefense(sigma=1.0), eot_samples=5)

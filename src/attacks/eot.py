@@ -32,8 +32,9 @@ rather than on a draw the attack has not seen.
 
 As in :class:`src.attacks.BPDAPGD`, ``name`` stays ``"pgd"``: result rows tell
 adaptive runs apart by ``adaptive=True`` and the defense fields. With
-``defense="random_resize_pad"`` or ``"gaussian_blur"``, ``adaptive=True`` means
-this attack; JPEG and bit depth go through BPDA instead.
+``defense="random_resize_pad"``, ``adaptive=True`` means this attack. Gaussian
+blur can run here with one sample, which is the same computation as
+``PGD(defense=blur)``; JPEG and bit depth go through BPDA instead.
 """
 
 from __future__ import annotations

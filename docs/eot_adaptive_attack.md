@@ -14,7 +14,9 @@ $$g_t = \frac{1}{k}\sum_{i=1}^{k} \nabla_x L(T_i(x_t)), \qquad x_{t+1} = \mathrm
 - **Gaussian blur (`GaussianBlurDefense`):** deterministic and differentiable,
   so it is in the forward pass and attacked through its real gradient, with
   `eot_samples = 1` (the default for deterministic defenses). More samples of a
-  deterministic defense are refused: they would all be identical.
+  deterministic defense are refused: they would all be identical. With one
+  sample, `EOTPGD` makes the same `loss_fn` calls as
+  `PGD(..., defense=GaussianBlurDefense(...))`, which is what the grid runs.
 - **Gradient:** each sample is one `loss_fn(..., defense=...)` call (#14), the
   same path every other attack uses, so gradient checkpointing, EOS masking and
   the defense output checks apply. `attack.losses` holds one value per step,
@@ -39,16 +41,17 @@ of draws, and `label()` uses the first of them.
 
 The draws are seeded with `eot_seed(seed)`, a 32-bit hash of the attack `seed`,
 not the seed itself. A runner that seeds its evaluation defense with the same
-run seed (as PR #72 does) would otherwise score `x_adv` on exactly the attack's
+seed (as PR #72 does, one seed per example) would otherwise score `x_adv` on exactly the attack's
 first EOT sample instead of a draw the attack has not seen.
 
 ## Usage
 ```python
-from src.attacks import EOTPGD
+from src.attacks import EOTPGD, PGD
 from src.defenses import GaussianBlurDefense, RandomResizePadDefense
 
 rrp = EOTPGD(vlm, eps=8 / 255, steps=10, defense=RandomResizePadDefense(), seed=seed)  # k = 5
-blur = EOTPGD(vlm, eps=8 / 255, steps=10, defense=GaussianBlurDefense(sigma=1.0), seed=seed)  # k = 1
+blur = PGD(vlm, eps=8 / 255, steps=10, defense=GaussianBlurDefense(sigma=1.0), seed=seed)
+# same as EOTPGD(..., defense=GaussianBlurDefense(sigma=1.0)), whose k defaults to 1
 ```
 The plan runs adaptive attacks as PGD-10 at `eps = 8/255` only. `EOTPGD`
 defaults to PGD's 20 steps, so pass `steps=10` explicitly. With `k = 5`, that
@@ -57,14 +60,15 @@ is 50 forward/backward passes per image.
 ## Running and logging
 The attack name stays `pgd`, as for `BPDAPGD`. Result rows mark adaptive runs
 with `adaptive=True` and the `defense`/`defense_params` fields; with defense
-`random_resize_pad` or `gaussian_blur`, `adaptive=True` means EOT. In
+`random_resize_pad`, `adaptive=True` means EOT, and with `gaussian_blur` it
+means PGD through the blur's real gradient. In
 `config()["params"]`, `seed` is the attack seed (as for `PGD`), `eot_samples`
 the draws per step, and `defense` the defense description, whose
 `params["seed"]` for a random defense is the `eot_seed` that drove the draws.
 
 `main` ships no backend adapter for the #24 runner yet. The white-box grid
-backend in PR #72 (#29, not merged) builds `EOTPGD` for the
-`random_resize_pad` (k = 5) and `gaussian_blur` (k = 1) conditions; until it
+backend in PR #72 (#29, not merged) builds `EOTPGD` (k = 5) for the
+`random_resize_pad` condition and `PGD(defense=blur)` for `gaussian_blur`; until it
 lands, there is no end-to-end command that produces the results below.
 
 ## Results
