@@ -90,15 +90,23 @@ Unrelated commits, and edits to modules generation does not execute, do not
 invalidate caches; uncommitted edits to executed modules do. The first
 generation metadata is preserved across resume.
 
-The evaluation config's provenance binds the VLM's cached HF snapshot revision
-and hashes of the modules evaluation executes, including only the evaluated
-model's wrapper. The revision is resolved from the local cache before the run,
-so a complete resume still loads no VLM, and is checked again after the model
-loads; a different revision stops the run. If the model is not cached yet,
-`evaluate` downloads and loads it first. `model.json` keeps the first run's
-model and environment metadata. Through `scripts/run_experiment.py` the backend
-loads the model before the runner starts timing, so `--warmup 0` latency
-excludes loading.
+The evaluation config's provenance binds immutable HF snapshot commits for
+both the VLM and its processor, plus hashes of the modules evaluation executes,
+including only the evaluated model's wrapper. Before constructing the config,
+`evaluate` resolves the requested refs using the small cached/downloaded model
+config, then passes the exact commits to both loaders. Use `--revision` and
+`--processor-revision` for explicit pins; the processor defaults to the model's
+snapshot. A changed resolved commit changes the run identity and cannot append
+to old rows. Loaded model config revisions, when exposed, are checked against
+the identity too. Cached-revision helpers remain for legacy injected wrappers
+and surrogate diagnostics, rather than deciding which weights a pinned loader
+uses. `model.json` keeps the first run's model and environment metadata.
+
+A complete resume still loads no VLM weights. For pending work, the backend
+loads lazily during warmup or the runner's pre-timer synchronization call, so
+`--warmup 0` latency excludes model loading. The backend factory itself does not
+load weights, which also preserves model-free completed resumes through the
+generic `scripts/run_experiment.py` entry point.
 
 Every adversarial PNG is reloaded before scoring cosine similarity and checked
 in integer pixel levels against its clean PNG. Per-image diagnostics record

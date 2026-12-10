@@ -4,10 +4,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import torch
-
-from unittest.mock import patch
 
 from src.eval import ensemble_backend
 from src.eval.ensemble_backend import EnsembleBackend, file_hash, validate_pixels
@@ -63,6 +62,43 @@ class EnsembleBackendTests(unittest.TestCase):
         self.assertEqual(run(self.config, backend, output), 0)
         self.assertEqual(wrapper.calls, 2)
 
+    def test_zero_warmup_loads_before_timer_and_complete_resume_never_loads(self):
+        config = copy.deepcopy(self.config)
+        checkpoint = {"model_id": "fixture", "revision": "a" * 40,
+                      "processor_revision": "b" * 40}
+        config["provenance"] = json.dumps({"checkpoint": checkpoint})
+        events = []
+        def load(*args, **kwargs):
+            events.append("load")
+            self.assertEqual(kwargs["revision"], "a" * 40)
+            self.assertEqual(kwargs["processor_revision"], "b" * 40)
+            return FakeWrapper()
+        def clock():
+            events.append("clock")
+            return float(len(events))
+        output = self.root / "zero-warmup"
+        with patch("src.models.load_model", side_effect=load) as loader:
+            backend = EnsembleBackend(config)
+            backend.device = "cpu"
+            self.assertEqual(run(config, backend, output, warmup=0, clock=clock), 1)
+            self.assertEqual(events, ["load", "clock", "clock"])
+            loader.reset_mock()
+            resumed = EnsembleBackend(config)
+            resumed.device = "cpu"
+            self.assertEqual(run(config, resumed, output, warmup=0, clock=clock), 0)
+            loader.assert_not_called()
+            self.assertIsNone(resumed.wrapper)
+
+    def test_unpinned_backend_revision_is_refused_before_loading(self):
+        config = copy.deepcopy(self.config)
+        config["provenance"] = json.dumps({"checkpoint": {
+            "revision": "main", "processor_revision": "b" * 40}})
+        backend = EnsembleBackend(config)
+        with patch("src.models.load_model") as loader:
+            with self.assertRaisesRegex(ValueError, "bind model and processor"):
+                backend.synchronize()
+            loader.assert_not_called()
+
     def test_clean_uses_identical_examples_but_no_target_score(self):
         config = copy.deepcopy(self.config)
         config["attack"] = {"name": "none", "eps": 0, "steps": 0, "params": {}}
@@ -105,10 +141,16 @@ class EnsembleBackendTests(unittest.TestCase):
         with patch.object(ensemble_backend, "cached_revision", return_value="abc"):
             self.assertIsInstance(EnsembleBackend(config, wrapper=FakeWrapper()).load(), FakeWrapper)
 
-    def test_factory_loads_model_before_runner_timing(self):
+    def test_factory_defers_model_loading_until_pre_timer_synchronize(self):
+        config = copy.deepcopy(self.config)
+        config["provenance"] = json.dumps({"checkpoint": {
+            "revision": "a" * 40, "processor_revision": "b" * 40}})
         with patch("src.models.load_model", return_value=FakeWrapper()) as load:
-            backend = ensemble_backend.create(self.config)
-        load.assert_called_once()
+            backend = ensemble_backend.create(config)
+            load.assert_not_called()
+            backend.synchronize()
+            load.assert_called_once_with("fake", device=backend.device, seed=0,
+                revision="a" * 40, processor_revision="b" * 40)
         self.assertIsNotNone(backend.wrapper)
 
 

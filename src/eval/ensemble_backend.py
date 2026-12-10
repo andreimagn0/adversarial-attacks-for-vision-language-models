@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from pathlib import Path
 
 import torch
@@ -15,6 +16,7 @@ from PIL import Image
 from src.eval.runner import digest
 from src.eval.vqa_metric import normalize_answer, vqa_accuracy
 from src.models.preprocess import load_png, save_adv_png
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,7 +44,11 @@ def expected_revision(config):
         provenance = json.loads(config.get("provenance", ""))
     except (TypeError, ValueError):
         return None
-    return provenance.get("model_revision") if isinstance(provenance, dict) else None
+    if not isinstance(provenance, dict):
+        return None
+    checkpoint = provenance.get("checkpoint", {})
+    return (checkpoint.get("revision", provenance.get("model_revision"))
+            if isinstance(checkpoint, dict) else provenance.get("model_revision"))
 
 
 def validate_pixels(image, clean, eps):
@@ -123,28 +129,52 @@ class EnsembleBackend:
     def load_png(self, path):
         return load_png(path).unsqueeze(0)
 
+    def _ensure_wrapper(self):
+        if self.wrapper is None:
+            from src.models import load_model
+            try:
+                checkpoint = json.loads(self.config["provenance"])["checkpoint"]
+                if not all(isinstance(checkpoint[key], str)
+                           and re.fullmatch(r"[0-9a-f]{40}", checkpoint[key])
+                           for key in ("revision", "processor_revision")):
+                    raise ValueError("checkpoint revisions must be immutable commits")
+            except (ValueError, KeyError, TypeError) as exc:
+                raise ValueError("evaluation provenance must bind model and processor revisions") from exc
+            self.wrapper = load_model(self.config["model"], device=self.device,
+                seed=self.config["seed"], revision=checkpoint["revision"],
+                processor_revision=checkpoint["processor_revision"])
+        if not self._verified:
+            expected = expected_revision(self.config)
+            actual = getattr(getattr(getattr(self.wrapper, "model", None), "config", None), "_commit_hash", None)
+            # A pinned loader receives explicit immutable commits. Legacy
+            # injected wrappers have no such loader guarantee; retain Andrei's
+            # cached-revision verification for that compatibility path.
+            try:
+                pinned = "checkpoint" in json.loads(self.config.get("provenance", ""))
+            except (TypeError, ValueError):
+                pinned = False
+            if expected is not None and actual is None and not pinned:
+                actual = cached_revision(self.wrapper.model_id)
+            if expected is not None and actual is not None and actual != expected:
+                raise ValueError(f"loaded {self.wrapper.model_id} revision {actual}, "
+                                 f"but the run identity names {expected}")
+            self._verified = True
+
+    def load(self):
+        """Compatibility entry point; load and verify only when work is pending."""
+        self._ensure_wrapper()
+        return self.wrapper
+
     def synchronize(self):
+        # The runner calls this before starting its inference timer. Lazy-load
+        # here so --warmup 0 still excludes checkpoint download/loading. Fully
+        # completed resumes never synchronize, and therefore never load weights.
+        self._ensure_wrapper()
         if self.device.startswith("cuda"):
             torch.cuda.synchronize(self.device)
 
-    def load(self):
-        """Load the VLM once and check it is the revision the run identity names."""
-        if self.wrapper is None:
-            from src.models import load_model
-            self.wrapper = load_model(self.config["model"], device=self.device,
-                                      seed=self.config["seed"])
-        if not self._verified:
-            expected = expected_revision(self.config)
-            if expected is not None:
-                actual = cached_revision(self.wrapper.model_id)
-                if actual != expected:
-                    raise ValueError(f"loaded {self.wrapper.model_id} revision {actual}, "
-                                     f"but the run identity names {expected}")
-            self._verified = True
-        return self.wrapper
-
     def predict(self, image, example, defense, seed):
-        self.load()
+        self._ensure_wrapper()
         # Wrapper decoding is greedy; fork RNG keeps warmups/resume isolated.
         devices = [0] if self.device.startswith("cuda") else []
         with torch.random.fork_rng(devices=devices):
@@ -158,8 +188,4 @@ class EnsembleBackend:
 
 
 def create(config):
-    # Load before the runner starts timing: with --warmup 0 a lazy load would
-    # otherwise be counted in the first row's latency.
-    backend = EnsembleBackend(config)
-    backend.load()
-    return backend
+    return EnsembleBackend(config)

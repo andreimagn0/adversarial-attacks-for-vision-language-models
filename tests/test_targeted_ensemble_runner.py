@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -88,6 +89,32 @@ class GenerationTests(unittest.TestCase):
                 command.generate(self.args)
             self.assertEqual(attack_run.call_count, 1)
 
+    def test_changed_executed_weights_reject_resume_before_metadata_rewrite(self):
+        with patch.object(command, "model_state_hash", return_value="first-weights") as weights:
+            command.generate(self.args)
+            manifest = self.args.output / "manifest.json"
+            frozen = manifest.read_bytes()
+            png = (self.args.output / "adv-5-eps2.png").read_bytes()
+            weights.return_value = "different-weights"
+            with self.assertRaisesRegex(ValueError, "identity changed"):
+                command.generate(self.args)
+            self.assertEqual(manifest.read_bytes(), frozen)
+            self.assertEqual((self.args.output / "adv-5-eps2.png").read_bytes(), png)
+
+    def test_evaluation_identity_binds_both_model_and_processor_commits(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b", eps=2)
+        checkpoint = {"model_id": "fixture", "revision": "a" * 40,
+                      "processor_revision": "b" * 40}
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.models.resolve_model_revisions", return_value=checkpoint):
+            first = command.evaluation_config(args)
+            self.assertEqual(json.loads(first["provenance"])["checkpoint"], checkpoint)
+            for key in ("revision", "processor_revision"):
+                changed = {**checkpoint, key: "c" * 40}
+                with patch("src.models.resolve_model_revisions", return_value=changed):
+                    self.assertNotEqual(command.evaluation_config(args), first)
+
     def test_changed_surrogate_weights_cannot_reuse_pngs(self):
         command.generate(self.args)
         identity = json.loads((self.args.output / "generation.json").read_text())
@@ -125,53 +152,59 @@ class GenerationTests(unittest.TestCase):
     def test_relative_eval_config_survives_checkout_relocation(self):
         command.generate(self.args)
         args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b", eps=2)
-        with patch.object(command, "ROOT", self.root):
-            config = command.evaluation_config(args, "rev")
+        checkpoint = {"model_id": "fixture", "revision": "a" * 40,
+                      "processor_revision": "b" * 40}
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.models.resolve_model_revisions", return_value=checkpoint):
+            config = command.evaluation_config(args)
         moved = self.root / "relocated"
         shutil.copytree(self.args.output, moved / "artifacts/run")
         args.manifest = moved / "artifacts/run/manifest.json"
-        with patch.object(command, "ROOT", moved):
-            relocated = command.evaluation_config(args, "rev")
+        with patch.object(command, "ROOT", moved), \
+             patch("src.models.resolve_model_revisions", return_value=checkpoint):
+            relocated = command.evaluation_config(args)
         self.assertEqual(config, relocated)
         self.assertEqual(config["subset"], "artifacts/run/manifest.json")
         self.assertNotIn(str(self.root), json.dumps(config))
-        self.assertEqual(json.loads(config["provenance"])["model_revision"], "rev")
+
 
     def test_evaluation_binds_vlm_revision_and_resumes_without_loading(self):
         command.generate(self.args)
         args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
                          eps=2, output=self.root / "artifacts/eval")
-        loads = []
-
-        def load_model(name, device, seed):
-            loads.append(name)
-            return FakeVLM()
-
+        checkpoint = {"model_id": "fixture", "revision": "a" * 40,
+                      "processor_revision": "b" * 40}
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash="a" * 40)),
+                                  answer=lambda image, question: "cat")
         with patch.object(command, "ROOT", self.root), \
              patch("src.eval.ensemble_backend.ROOT", self.root), \
-             patch("src.models.load_model", side_effect=load_model), \
-             patch("src.eval.ensemble_backend.cached_revision", return_value="fixture-revision"), \
+             patch("src.models.resolve_model_revisions", return_value=checkpoint) as resolve, \
+             patch("src.models.load_model", return_value=wrapper) as loader, \
              redirect_stdout(io.StringIO()):
             command.evaluate(args)
-            self.assertEqual(loads, ["qwen2.5-vl-3b"])
-            self.assertEqual(len((args.output / "results.jsonl").read_text().splitlines()), 1)
+            loader.assert_called_once_with("qwen2.5-vl-3b", device="cpu", seed=0,
+                revision="a" * 40, processor_revision="b" * 40)
             model = json.loads((args.output / "model.json").read_text())
-            self.assertEqual(model["hf_revision"], "fixture-revision")
-            command.evaluate(args)  # complete resume: no model load
-            self.assertEqual(loads, ["qwen2.5-vl-3b"])
-            command.cached_revision.return_value = "updated-revision"
+            self.assertEqual(model["hf_revision"], "a" * 40)
+            self.assertEqual(model["checkpoint"], checkpoint)
+            command.evaluate(args)
+            self.assertEqual(loader.call_count, 1)
+            resolve.return_value = {**checkpoint, "revision": "c" * 40}
             with self.assertRaisesRegex(ValueError, "identity changed"):
                 command.evaluate(args)
-
-
-class FakeVLM:
-    model_id = "Qwen/Qwen2.5-VL-3B-Instruct"
-
-    def answer(self, image, question):
-        return "cat"
+            self.assertEqual(loader.call_count, 1)
 
 
 class ProvenanceTests(unittest.TestCase):
+    def test_weight_hash_tracks_values_dtype_shape_and_bfloat16(self):
+        model = torch.nn.Linear(2, 2, bias=False).to(dtype=torch.bfloat16)
+        before = command.model_state_hash(model)
+        self.assertEqual(before, command.model_state_hash(model))
+        with torch.no_grad():
+            model.weight[0, 0] += 1
+        self.assertNotEqual(before, command.model_state_hash(model))
+        self.assertNotEqual(command.model_state_hash(model), command.model_state_hash(model.float()))
+
     def test_project_source_edits_change_identity_hashes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -232,6 +265,7 @@ class ProvenanceTests(unittest.TestCase):
             self.assertTrue(request.call_args.args[0].startswith("https://s3.amazonaws.com/"))
             self.assertFalse((Path(directory) / "image.download").exists())
             self.assertEqual(download_subset_images([example], directory), (0, 1))
+
 
     def test_shared_downloader_discards_corrupt_download(self):
         example = VQAExample(42, 1, "What?", ["red"] * 10, "dev", "image.jpg")
