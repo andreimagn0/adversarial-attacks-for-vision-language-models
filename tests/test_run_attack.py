@@ -17,7 +17,7 @@ import torch
 from PIL import Image
 
 from scripts import run_attack as script
-from src.attacks import BIM, FGSM, TARGET_STRING
+from src.attacks import BIM, FGSM, PGD, TARGET_STRING
 from src.eval import VQAExample, load_results
 from src.models.preprocess import load_png
 
@@ -180,6 +180,44 @@ class RunAttackTests(unittest.TestCase):
         (self.out / "bim_eps8.jsonl").unlink()  # rerun the condition from scratch
         self.run_all(self.vlm(), attack=BIM)
         self.assertEqual(len(losses.read_text().splitlines()), 3)
+
+    def test_pgd_rows_and_loss_log(self):
+        self.run_all(self.vlm(), attack=PGD)
+        rows = load_results([self.out / "pgd_eps8.jsonl"])
+        self.assertEqual([(r.attack, r.eps, r.steps, r.seed) for r in rows],
+                         [("pgd", EPS, 20, 0)] * 3)
+        losses = (self.out / "losses" / "pgd_eps8.ndjson").read_text().splitlines()
+        self.assertEqual([len(json.loads(line)["losses"]) for line in losses], [20] * 3)
+
+    def test_pgd_resume_reproduces_the_images(self):
+        # A zero gradient leaves each PNG at its random start, so a start that
+        # depended on the examples run before it would show up here.
+        self.fake_loss = lambda model, processor, x, *args: (1.0, torch.zeros_like(x))
+        base = self.out
+
+        def pngs():
+            folder = self.out / "images" / "pgd_eps8"
+            return {p.name: load_png(p) for p in folder.glob("*.png")}
+
+        self.out = base / "full"
+        self.run_all(self.vlm(), attack=PGD)
+        full = pngs()
+        self.out = base / "resumed"
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_all(self.vlm(fail_on_call=5), attack=PGD)
+        self.run_all(self.vlm(), attack=PGD)
+        resumed = pngs()
+
+        self.assertEqual(sorted(resumed), ["101.png", "102.png", "103.png"])
+        for name, image in full.items():
+            self.assertTrue(torch.equal(resumed[name], image), name)
+        self.assertFalse(torch.equal(full["101.png"], self.clean_pixels))
+
+    def test_parse_args_pgd_flags_and_seed(self):
+        args = script.parse_args(["--attack", "pgd", "--steps", "50", "--seed", "7"])
+        self.assertEqual(script.attack_kwargs(args), {"steps": 50, "seed": 7})
+        attack = script.ATTACKS["pgd"](None, EPS, **script.attack_kwargs(args))
+        self.assertEqual((attack.steps, attack.seed, attack.name), (50, 7, "pgd"))
 
     def test_parse_args_attack_flags(self):
         args = script.parse_args(["--attack", "bim"])

@@ -95,8 +95,4 @@ class BIM(Attack):
         x_clean = x.detach()
         if self.eps == 0:
             return x_clean.clone()
-        x_adv = x_clean.clone()
-        for _ in range(self.steps):
-            grad = self.gradient(x_adv, question, answer)
-            x_adv = self.project(x_adv + self.alpha * grad.sign(), x_clean)
-        return x_adv
+        return self.ascend(x_clean.clone(), x_clean, question, answer)
