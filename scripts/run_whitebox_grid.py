@@ -11,7 +11,9 @@ commits and the source hashes of the code that crafts, predicts and scores
 (``whitebox_backend.SOURCE_GLOBS``): after changing any of that code, or if the
 hub moves an unpinned revision, the runner refuses to resume, and the grid must
 be rerun into a new ``--output-dir``. ``summary.csv`` aggregates only the
-expanded configs' rows, after checking that none is missing.
+expanded configs' rows, after checking that none is missing. A config that fails
+(e.g. out of memory) is reported and the others still run; the script then exits
+1 without writing a summary.
 """
 
 from __future__ import annotations
@@ -19,6 +21,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 import sys
+import traceback
 from typing import Any, Optional, Sequence
 
 import yaml
@@ -39,6 +42,12 @@ from src.eval.whitebox_backend import (
     create as create_backend,
     source_sha256,
 )
+
+
+GRID_KEYS = {
+    "model", "vision_encoder", "backend", "provenance", "subset", "seed", "defenses",
+    "standard_attacks", "adaptive_attack", "model_revision", "processor_revision",
+}
 
 
 def pinned_provenance(grid: dict[str, Any]) -> str:
@@ -83,6 +92,9 @@ def expand_grid_configs(
     ``provenance`` defaults to the YAML label (enough for ``--dry-run`` and
     tests); real runs pass :func:`pinned_provenance`.
     """
+    unknown = set(grid) - GRID_KEYS
+    if unknown:  # e.g. a misspelled model_revision would silently pin the hub's main
+        raise ValueError(f"unknown grid keys {sorted(unknown)}; expected {sorted(GRID_KEYS)}")
     for defense in grid["defenses"]:
         build_defense(defense, seed=0)  # fail on a bad defense entry before any run
     base = {
@@ -124,7 +136,8 @@ def expand_grid_configs(
             configs.append((run_name, cfg))
 
     # 3. Adaptive attacks over defended conditions only, one config per family
-    #    (BPDA #27, gradient, EOT #28) so a missing attack does not block the rest.
+    #    (BPDA #27, gradient, EOT #28): each has its own run directory, and a
+    #    failure in one does not stop the others (see main()).
     adaptive_atk = grid.get("adaptive_attack")
     if adaptive_atk is not None:
         eps_tag = int(round(float(adaptive_atk["eps"]) * 255))
@@ -197,9 +210,7 @@ def collect_rows(
         rows.extend(found)
     if problems:
         raise ValueError("incomplete grid, not aggregating:\n  " + "\n  ".join(problems))
-    expected = expected_rows(configs, len(example_ids))
-    if len(rows) != expected:
-        raise ValueError(f"expected {expected} rows, found {len(rows)}")
+    # With no problem above, rows == expected_rows(configs, len(example_ids)).
     return rows
 
 
@@ -234,10 +245,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     configs = expand_grid_configs(grid, provenance=pinned_provenance(grid))
     out_root = Path(args.output_dir)
     backend = create_backend(configs[0][1])
+    failed = []
     for run_name, cfg in configs:
         run_dir = out_root / run_name
-        written = run(cfg, backend, run_dir, warmup=args.warmup)
+        try:
+            written = run(cfg, backend, run_dir, warmup=args.warmup)
+        except Exception:  # e.g. CUDA OOM: finish the other configs, then report
+            traceback.print_exc()
+            failed.append(run_name)
+            continue
         print(f"[{run_name}] wrote {written} rows to {run_dir / 'results.jsonl'}")
+    if failed:
+        print(f"Failed: {', '.join(failed)}. Fix and rerun the same command to resume; "
+              "summary.csv not written.", file=sys.stderr)
+        return 1
 
     example_ids = {e["example_id"] for e in backend.examples(configs[0][1])}
     rows = collect_rows(configs, out_root, example_ids)

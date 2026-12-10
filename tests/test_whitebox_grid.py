@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from PIL import Image
 import torch
@@ -62,6 +63,10 @@ class WhiteboxGridTests(unittest.TestCase):
              for e in (2, 4, 8)],
             [e / 255 for _ in range(3) for e in (2, 4, 8)],
         )
+        from scripts.run_whitebox_grid import expected_rows
+        # 10 standard configs x 11 defenses + adaptive 6 + 3 + 1.
+        self.assertEqual(expected_rows(configs, 1), 120)
+        self.assertEqual(expected_rows(configs, 200), 24000)
         # BIM follows the #16 Kurakin schedule; PGD is PGD-10.
         self.assertEqual(
             [by_name[f"bim_eps{e}_std"]["attack"]["steps"] for e in (2, 4, 8)], [2, 5, 10]
@@ -220,6 +225,12 @@ class WhiteboxCraftTests(unittest.TestCase):
             self.assertEqual(backend.craft(self.EXAMPLE, cfg, None, 7), "adv")
         atk, _x, _question, label = run.call_args.args
         self.assertEqual((atk.mode, label), ("targeted", "banana"))
+
+    def test_only_pgd_has_adaptive_variants(self):
+        for attack, steps in (("fgsm", 1), ("bim", 5)):
+            with self.subTest(attack=attack), self.assertRaises(NotImplementedError):
+                self.craft_with({"name": "jpeg", "params": {"quality": 75}},
+                                attack=attack, steps=steps)
 
     def test_config_that_would_be_logged_but_ignored_is_refused(self):
         with self.assertRaisesRegex(ValueError, "one step"):
@@ -413,6 +424,51 @@ class RunGridMainTests(unittest.TestCase):
         self.assertNotIn("50", {row["steps"] for row in summary})
         self.assertEqual({row["n_examples"] for row in summary}, {"2"})
 
+    def test_collect_rows_refuses_duplicates_strays_and_extra_defenses(self):
+        import scripts.run_whitebox_grid as script
+
+        cfg = {"model": "qwen2.5-vl-3b", "vision_encoder": "qwen2.5-vl", "seed": 42,
+               "adaptive": False,
+               "attack": {"name": "fgsm", "eps": 8 / 255, "steps": 1, "params": {}},
+               "defenses": [{"name": "none", "params": {}},
+                            {"name": "jpeg", "params": {"quality": 75}}]}
+        stray_defense = {**cfg, "defenses": [{"name": "jpeg", "params": {"quality": 90}}]}
+        cases = {
+            "duplicate": lambda d: self.write_rows(d, cfg, ("100", "101", "100")),
+            "example outside the split": lambda d: self.write_rows(d, cfg, ("100", "101", "999")),
+            "unexpected defense": lambda d: (self.write_rows(d, cfg),
+                                             self.write_rows(d, stray_defense)),
+        }
+        for label, write in cases.items():
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmpdir:
+                run_dir = Path(tmpdir) / "fgsm_eps8_std"
+                run_dir.mkdir()
+                write(run_dir)
+                with self.assertRaises(ValueError):
+                    script.collect_rows([("fgsm_eps8_std", cfg)], Path(tmpdir), set(self.IDS))
+        with tempfile.TemporaryDirectory() as tmpdir:  # the complete case passes
+            (Path(tmpdir) / "fgsm_eps8_std").mkdir()
+            self.write_rows(Path(tmpdir) / "fgsm_eps8_std", cfg)
+            rows = script.collect_rows([("fgsm_eps8_std", cfg)], Path(tmpdir), set(self.IDS))
+            self.assertEqual(len(rows), 4)
+
+    def test_a_failing_config_does_not_stop_the_others(self):
+        ran = []
+
+        def fake_run(cfg, backend, run_dir, warmup):
+            ran.append(Path(run_dir).name)
+            if Path(run_dir).name == "pgd_eps8_adaptive_bpda":
+                raise RuntimeError("CUDA out of memory")
+            Path(run_dir).mkdir(parents=True, exist_ok=True)
+            self.write_rows(run_dir, cfg)
+            return 0
+
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch("sys.stderr"):
+            self.assertEqual(self.run_main(tmpdir, fake_run), 1)
+            self.assertFalse((Path(tmpdir) / "summary.csv").exists())
+        self.assertEqual(len(ran), 13)
+        self.assertIn("pgd_eps8_adaptive_eot", ran)
+
     def test_main_refuses_to_aggregate_a_grid_with_missing_rows(self):
         def fake_run(cfg, backend, run_dir, warmup):
             Path(run_dir).mkdir(parents=True, exist_ok=True)
@@ -441,9 +497,20 @@ class RunGridMainTests(unittest.TestCase):
             provenance = script.pinned_provenance(grid)
         record = json.loads(provenance)
         self.assertEqual(record["label"], "label-v1")
-        self.assertIn("src/eval/whitebox_backend.py", record["source_sha256"])
-        self.assertIn("src/attacks/pgd.py", record["source_sha256"])
-        self.assertIn("uv.lock", record["source_sha256"])
+        hashed = set(record["source_sha256"])
+        # Every module that crafts, predicts or scores is hashed.
+        expected = {
+            "uv.lock",
+            "src/eval/whitebox_backend.py",
+            "src/eval/vqa_metric.py",
+            "src/models/base.py",
+            "src/models/preprocess.py",
+            "src/models/qwen.py",
+        } | {f"src/attacks/{m}.py" for m in (
+            "__init__", "attack", "losses", "fgsm", "bim", "pgd", "bpda", "eot")
+        } | {str(p.relative_to(Path(__file__).resolve().parent.parent))
+             for p in (Path(__file__).resolve().parent.parent / "src" / "defenses").glob("*.py")}
+        self.assertLessEqual(expected, hashed, f"not hashed: {sorted(expected - hashed)}")
         # Transfer-attack modules the grid never imports do not pin the run.
         self.assertNotIn("src/attacks/surrogates.py", record["source_sha256"])
         self.assertEqual(set(record["packages"]), {"torch", "transformers", "pillow"})
@@ -451,6 +518,26 @@ class RunGridMainTests(unittest.TestCase):
         # The backend refuses to load a model from an unpinned provenance.
         with self.assertRaisesRegex(ValueError, "40-hex"):
             WhiteboxBackend({"provenance": "label-v1", "model": "qwen2.5-vl-3b", "seed": 0})
+
+    def test_backend_loads_exactly_the_pinned_commits(self):
+        from unittest import mock
+
+        model_commit, processor_commit = "a" * 40, "b" * 40
+        provenance = json.dumps({"label": "x", "checkpoint": {
+            "model_id": "Qwen/Qwen2.5-VL-3B-Instruct", "revision": model_commit,
+            "processor_revision": processor_commit}})
+        with mock.patch("src.eval.whitebox_backend.load_model") as load:
+            WhiteboxBackend({"provenance": provenance, "model": "qwen2.5-vl-3b", "seed": 3})
+        load.assert_called_once_with(
+            "qwen2.5-vl-3b", seed=3, revision=model_commit, processor_revision=processor_commit
+        )
+
+    def test_unknown_grid_keys_are_refused(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        grid = yaml.safe_load((repo_root / "configs" / "whitebox_grid.yaml").read_text())
+        grid["model_revison"] = "a" * 40
+        with self.assertRaisesRegex(ValueError, "model_revison"):
+            expand_grid_configs(grid)
 
 
 class BuildDefenseTests(unittest.TestCase):
