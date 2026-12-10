@@ -131,7 +131,12 @@ class CleanStudyTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "hardware or thread count changed"):
                 study.run_study(args)
         self.assertEqual(study.run_study(self.args), 3)
-        self.assertEqual(study.run_study(args), 0)  # complete: nothing to time, no check needed
+        loads = self.loader.call_count
+        args.threads = 8  # complete: nothing to time, so other hardware may resume
+        with patch.object(study.torch.cuda, "is_available", return_value=True), \
+             patch.object(study.torch.cuda, "get_device_name", return_value="Other GPU"):
+            self.assertEqual(study.run_study(args), 0)
+        self.assertEqual(self.loader.call_count, loads)
 
     def test_eval_takes_only_this_models_frozen_selection(self):
         frozen = {"selection_split": "dev", "groups": [
@@ -145,6 +150,8 @@ class CleanStudyTests(unittest.TestCase):
                          [{"defense": "jpeg", "defense_params": {"quality": 75}}])
         with self.assertRaisesRegex(ValueError, "frozen"):
             study.load_settings(self.args.settings, "qwen2.5-vl-3b", "eval")
+        with self.assertRaisesRegex(ValueError, "no frozen settings for qwen2.5-vl-7b"):
+            study.load_settings(path, "qwen2.5-vl-7b", "eval")
         path.write_text(json.dumps({**frozen, "selection_split": "eval"}))
         with self.assertRaisesRegex(ValueError, "development selection"):
             study.load_settings(path, "qwen2.5-vl-3b", "eval")

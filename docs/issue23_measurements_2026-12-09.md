@@ -46,7 +46,7 @@ Clean development accuracy: Qwen 83.6%; LLaVA 81.6%. These are separate from the
 
 `configs/selected_defense_settings_2026-12-09.json` freezes up to two settings per defense and model within a 3 percentage-point clean-accuracy loss budget. Eligible settings rank by lowest accuracy loss, then canonical parameter values. Latency does not drive selection. An eligible setting can remain unselected because two others rank ahead of it.
 
-Conditions run in sequential blocks (baseline first, then each setting), so slow drift between blocks lands in added latency. Treat sub-millisecond differences as noise: for example, JPEG q75 adds 5.762 ms on Qwen but 3.445 ms on LLaVA for the same CPU operation, and Qwen's JPEG costs are not monotonic in quality (q50 3.280, q75 5.762, q90 4.083 ms).
+Conditions run in sequential blocks (baseline first, then each setting), so slow drift between blocks lands in added latency. Treat differences of a few milliseconds as noise: for example, JPEG q75 adds 5.762 ms on Qwen but 3.445 ms on LLaVA for the same CPU operation, and Qwen's JPEG costs are not monotonic in quality (q50 3.280, q75 5.762, q90 4.083 ms).
 
 Gaussian sigma 1.5 exceeds the budget on both models (Qwen loses 8.0 pp; LLaVA loses 3.4 pp). LLaVA 4-bit quantization to 4 color bits loses 5.2 pp and is ineligible. Some settings improve Qwen development accuracy; this small development sample does not establish a population-level benefit.
 
@@ -56,7 +56,7 @@ These are clean-cost and development-selection measurements only. Attack-defense
 
 Raw rows and report outputs: `docs/evidence/issue23/{qwen,llava}/`. The full frozen source/image/log archive is saved locally as `Final Project/M2 Completion/evidence/issue23/M2_Defense_Study_2026-12-09.zip` (ZIP CRC verified). All recorded source hashes, image hashes, paired IDs, report arithmetic and selected settings were independently checked from the archive.
 
-Qwen timed study: 615.22 seconds; peak allocated memory 7,609,345,024 bytes. LLaVA timed study: 1570.31 seconds; peak allocated memory 5,413,372,416 bytes. Workflow launched December 9 20:57:13 Pacific and finished 21:36:01 Pacific, including preparation and reporting.
+Qwen measurement loop wall time (warmups, timed calls, scoring and writes, excluding model load): 615.22 seconds; peak allocated memory 7,609,345,024 bytes. LLaVA measurement loop wall time: 1570.31 seconds; peak allocated memory 5,413,372,416 bytes. Workflow launched December 9 20:57:13 Pacific and finished 21:36:01 Pacific, including preparation and reporting.
 
 Run from the checkout root with the pinned revisions in each identity file:
 

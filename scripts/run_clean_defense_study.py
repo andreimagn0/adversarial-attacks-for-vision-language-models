@@ -111,9 +111,12 @@ def load_settings(path, model, split):
     if isinstance(data, dict) and "groups" in data:
         if data.get("selection_split") != "dev":
             raise ValueError("frozen settings must come from development selection")
-        return [{"defense": group["defense"], "defense_params": params}
-                for group in data["groups"] if group.get("model") == model
-                for params in group["settings"]]
+        settings = [{"defense": group["defense"], "defense_params": params}
+                    for group in data["groups"] if group.get("model") == model
+                    for params in group["settings"]]
+        if not settings:
+            raise ValueError(f"no frozen settings for {model} in {path}")
+        return settings
     if split == "eval":
         raise ValueError("eval requires settings frozen from development selection, "
                          "e.g. configs/selected_defense_settings_2026-12-09.json")
