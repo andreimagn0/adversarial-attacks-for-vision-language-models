@@ -6,7 +6,9 @@ import json
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from src.eval.dataset import load_subset_manifest
 from src.eval.defense_costs import analyze_costs
 from src.eval.logging import RESULT_FIELDS
 
@@ -16,6 +18,8 @@ def main(argv=None):
     parser.add_argument("results", nargs="+", type=Path)
     parser.add_argument("--settings", required=True, type=Path)
     parser.add_argument("--output-dir", required=True, type=Path)
+    parser.add_argument("--manifest", type=Path, default=ROOT / "data/subset_vqav2.json",
+                        help="labels the selection 'dev' if every row is a development example")
     parser.add_argument("--max-drop-pp", type=float, default=3.0)
     parser.add_argument("--keep", type=int, choices=(1, 2), default=2)
     args = parser.parse_args(argv)
@@ -36,6 +40,7 @@ def main(argv=None):
                         raise ValueError(f"{path}:{number}: {exc}") from exc
         report, selected = analyze_costs(rows, json.loads(args.settings.read_text()),
                                          max_drop_pp=args.max_drop_pp, keep=args.keep)
+        dev_ids = {str(e.question_id) for e in load_subset_manifest(args.manifest, split="dev")}
     except (ValueError, KeyError, TypeError, OSError) as exc:
         parser.error(str(exc))
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -46,6 +51,7 @@ def main(argv=None):
     # These measured parameter choices are an auditable report artifact. A full
     # runner config must also specify its attack, subset, and other run settings.
     (args.output_dir / "selected_defense_settings.json").write_text(json.dumps({
+        **({"selection_split": "dev"} if {row["example_id"] for row in rows} <= dev_ids else {}),
         "max_drop_pp": args.max_drop_pp, "keep": args.keep, "groups": selected,
     }, indent=2) + "\n")
     lines = ["| Model / encoder / seed | Defense | Parameters | N | Clean accuracy | Drop (pp) | Added latency (ms) | Added latency IQR (ms) | Selected |",

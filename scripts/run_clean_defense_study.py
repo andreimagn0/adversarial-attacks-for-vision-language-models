@@ -96,9 +96,9 @@ def pinned_refs(args):
 def load_settings(path, model, split):
     """Settings list from a plain list (dev only) or a frozen selection file.
 
-    A frozen file is {"selection_split": "dev", "groups": [...]}, assembled from the
-    per-model selected_defense_settings.json files report_defense_costs writes (which
-    lack selection_split), as configs/selected_defense_settings_2026-12-09.json is.
+    A frozen file is {"selection_split": "dev", "groups": [...]}: either a per-model
+    selected_defense_settings.json that report_defense_costs wrote from development
+    rows, or several combined, as configs/selected_defense_settings_2026-12-09.json is.
     Only this model's groups apply. Eval accepts only that format and records the
     file's sha256 in the identity; this checks shape and provenance label, not that
     each setting won selection.
@@ -206,6 +206,9 @@ def run_study(args):
                              settings=all_settings, ids=ids)
         expected = len(examples) * len(all_settings)
         if len(done) == expected:
+            # An interruption right after the last row skips the report's input.
+            if not (args.output / "expected_settings.json").exists():
+                _atomic_json(args.output / "expected_settings.json", settings)
             print("Wrote 0 new rows; study already complete", flush=True)
             return 0
         # Timing rows from different hardware or CPU thread counts must not mix:

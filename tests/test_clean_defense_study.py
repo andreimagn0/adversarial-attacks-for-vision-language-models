@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from PIL import Image
 import torch
+from scripts import report_defense_costs as report
 from scripts import run_clean_defense_study as study
 from src.eval.dataset import VQAExample, save_subset_manifest
 
@@ -194,6 +195,32 @@ class CleanStudyTests(unittest.TestCase):
              patch.object(study.torch.cuda, "reset_peak_memory_stats"):
             self.assertEqual(study.run_study(self.args), 6)
         self.assertEqual(json.loads((self.args.output / "hardware.json").read_text())["device_name"], "A100 MIG")
+
+    def test_completed_resume_recreates_missing_settings_manifest(self):
+        study.run_study(self.args)
+        manifest = self.args.output / "expected_settings.json"
+        written = manifest.read_text()
+        manifest.unlink()  # interrupted after the last row, before this file
+        self.assertEqual(study.run_study(self.args), 0)
+        self.assertEqual(manifest.read_text(), written)
+        self.assertEqual(self.loader.call_count, 1)
+
+    def test_report_labels_only_development_selections(self):
+        study.run_study(self.args)
+        run = self.args.output
+        examples = [VQAExample(i, i, "What color?", ["gray"]*10, split, f"image{i}.jpg")
+                    for i, split in [(1, "dev"), (2, "eval")]]
+        mixed = self.root / "mixed.json"
+        save_subset_manifest(examples, mixed)
+        for manifest, label in [(self.args.manifest, "dev"), (mixed, None)]:
+            with self.subTest(label=label), redirect_stdout(io.StringIO()):
+                report.main([str(run / "results.jsonl"), "--manifest", str(manifest),
+                             "--settings", str(run / "expected_settings.json"),
+                             "--output-dir", str(self.root / "report")])
+                selected = self.root / "report" / "selected_defense_settings.json"
+                self.assertEqual(json.loads(selected.read_text()).get("selection_split"), label)
+                if label:
+                    self.assertTrue(study.load_settings(selected, self.args.model, "eval"))
 
 
 if __name__ == "__main__":
