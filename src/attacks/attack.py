@@ -22,9 +22,11 @@ Sign convention: :func:`src.attacks.losses.loss_fn` returns an objective to
 and none of them branch on ``mode``. ``mode`` only selects the loss and the
 label (see :meth:`Attack.label`).
 
-Adaptive attacks can pass an optional ``defense`` callable (such as
-:class:`src.attacks.bpda.BPDADefense` for #27 or a differentiable defense for
-#28) so gradients flow through the preprocessing step inside :func:`loss_fn`.
+Adaptive attacks can pass an optional ``defense`` (such as
+:class:`src.attacks.bpda.BPDADefense` around JPEG or bit depth for #27, or a
+deterministic differentiable defense like Gaussian blur) so gradients flow
+through the preprocessing step inside :func:`loss_fn`. Random defenses are
+refused (:func:`check_defense`): they need EOT, which is #28.
 """
 
 from __future__ import annotations
