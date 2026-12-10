@@ -1,209 +1,152 @@
-"""Expectation over Transformation (EOT) and differentiable-defense PGD (#28).
+"""Expectation over Transformation (EOT) PGD (Athalye et al., 2018) for #28.
 
-Supports:
-- ``RandomResizePadDefense``: averages gradients over ``k`` random draws
-  (default ``k = 5`` to fit the compute budget) via Expectation over Transformation.
-- ``GaussianBlurDefense``: directly differentiable, so gradients flow through the
-  blur transform in the forward pass (typically ``k = 1``).
+Random resizing and padding draws a new transform on every call, so the
+gradient of one draw says little about the next. ``EOTPGD`` is
+:class:`src.attacks.PGD` whose gradient at each step is the mean of
+``eot_samples`` gradients, each through a fresh draw of the defense:
 
-Reuses :func:`src.attacks.losses.loss_fn` via a vector-Jacobian product (VJP)
-through the differentiable defense so gradient checkpointing, EOS masking, and
-clean-prediction untargeted labels match the main white-box attack pipeline.
+    g_t = (1/k) * sum_i grad_x L(defense_i(x_t)),   x_{t+1} = clip(x_t + alpha * sign(g_t))
+
+Each sample is one :func:`src.attacks.losses.loss_fn` call with the defense in
+its forward pass, so checkpointing and the defense output checks are the same
+as in every other attack. ``losses`` holds one value per step: the mean over
+its samples.
+
+Gaussian blur is deterministic and differentiable, so it is attacked through
+its real gradient in the forward pass with ``eot_samples = 1`` (the default for
+deterministic defenses). Asking for more samples of a deterministic defense is
+refused, since every sample would be identical.
+
+Reproducibility: the attack holds its own copy of the defense, so the caller's
+defense object and its RNG are never advanced. The copy's random defenses are
+reseeded from the attack ``seed`` at the start of every :meth:`EOTPGD.run` and
+:meth:`EOTPGD.label`, so a result does not depend on which images ran before
+or on whether ``label`` was called first, and a resumed run repeats it. As with
+PGD's random start, every image therefore sees the same sequence of draws.
+``label`` labels the first draw of that sequence.
+
+As in :class:`src.attacks.BPDAPGD`, ``name`` stays ``"pgd"``: result rows tell
+adaptive runs apart by ``adaptive=True`` and the defense fields. With
+``defense="random_resize_pad"`` or ``"gaussian_blur"``, ``adaptive=True`` means
+this attack; JPEG and bit depth go through BPDA instead.
 """
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+import copy
+from typing import Any, Optional, Sequence
 
 import torch
 from torch import Tensor
 
-from src.defenses.base import Defense, _validate_image_batch
+from .attack import _nested_defenses
+from .pgd import DEFAULT_STEPS, PGD
 
-from .attack import Attack
-from .losses import loss_fn
+DEFAULT_EOT_SAMPLES = 5  # k for random defenses (#28 compute budget)
 
 
-def eot_gradient(
-    vlm: Any,
-    x: Tensor,
-    question: str,
-    answer: str,
-    mode: str = "untargeted",
-    *,
-    defense: Optional[Defense] = None,
-    k: int = 5,
-) -> tuple[float, Tensor]:
-    """Compute EOT objective and gradient w.r.t. ``x`` over ``k`` defense draws.
+def _random_defenses(defense: Any) -> list[Any]:
+    """Every defense in ``defense`` (itself included) that draws at random."""
+    return [d for d, _ in _nested_defenses(defense) if callable(getattr(d, "reset_seed", None))]
 
-    When ``defense is None``, evaluates ``loss_fn`` once (ignoring ``k``).
-    When ``defense`` is provided, ``defense.defend(x)`` must retain a gradient
-    connection to ``x`` (e.g., ``GaussianBlurDefense`` or ``RandomResizePadDefense``);
-    detaching defenses (JPEG, bit-depth) raise ``ValueError``.
+
+class EOTPGD(PGD):
+    """PGD whose gradient averages ``eot_samples`` draws of a random defense (#28).
+
+    Args:
+        vlm, eps, alpha, steps, mode, seed: as in :class:`src.attacks.PGD`
+            (default 20 steps, ``alpha = 2.5 * eps / steps``). ``seed`` seeds
+            both the random start and the defense's draws.
+        defense: a differentiable defense, random (random resize/pad) or
+            deterministic (Gaussian blur). JPEG and bit depth detach their
+            output: use :class:`src.attacks.BPDAPGD` for those.
+        eot_samples: draws averaged per step. Default 5 for a random defense
+            and 1 for a deterministic one, which must use 1.
+
+    Example: ``EOTPGD(vlm, eps=8/255, steps=10, defense=RandomResizePadDefense(),
+    seed=0)`` costs ``10 * 5`` forward/backward passes per image.
     """
-    if isinstance(k, bool) or not isinstance(k, int) or k < 1:
-        raise ValueError(f"k must be an integer >= 1, got {k!r}")
 
-    if defense is None:
-        x_in = x.detach().clone().requires_grad_(True)
-        return loss_fn(vlm.model, vlm.processor, x_in, question, answer, mode)
-
-    total_loss = 0.0
-    total_grad = torch.zeros_like(x, dtype=torch.float32)
-
-    for _ in range(k):
-        x_in = x.detach().clone().requires_grad_(True)
-        with torch.enable_grad():
-            defended = defense.defend(x_in)
-        if defended.grad_fn is None:
-            raise ValueError(
-                f"{type(defense).__name__} detached its output; EOT requires a "
-                "differentiable defense (use BPDA for JPEG/bit-depth)."
-            )
-        loss, grad_defended = loss_fn(
-            vlm.model,
-            vlm.processor,
-            defended.detach().requires_grad_(True),
-            question,
-            answer,
-            mode,
-        )
-        (grad_x,) = torch.autograd.grad(
-            defended, x_in, grad_outputs=grad_defended.to(dtype=defended.dtype)
-        )
-        total_loss += loss
-        total_grad.add_(grad_x.detach().to(dtype=torch.float32))
-
-    return total_loss / k, (total_grad / k).to(dtype=x.dtype)
-
-
-class EOTPGD(Attack):
-    """L_inf PGD-10 with Expectation over Transformation for differentiable defenses."""
-
-    name = "pgd"
+    random_defenses = True
 
     def __init__(
         self,
         vlm: Any,
-        eps: float = 8 / 255,
+        eps: float,
         alpha: Optional[float] = None,
-        steps: int = 10,
+        steps: int = DEFAULT_STEPS,
         mode: str = "untargeted",
+        seed: int = 0,
         *,
-        defense: Optional[Defense] = None,
-        eot_samples: int = 5,
-        random_start: bool = True,
-        seed: Optional[int] = 42,
+        defense: Any,
+        eot_samples: Optional[int] = None,
     ) -> None:
+        if defense is None:
+            raise TypeError("EOTPGD needs a defense; use PGD for the undefended model")
+        if any(getattr(d, "gradient", None) is not None for d, _ in _nested_defenses(defense)):
+            raise TypeError(
+                "EOTPGD attacks a defense through its real gradient; pass the raw "
+                "defense, and use BPDAPGD for JPEG or bit depth"
+            )
+        is_random = bool(_random_defenses(defense))
+        if eot_samples is None:
+            eot_samples = DEFAULT_EOT_SAMPLES if is_random else 1
         if isinstance(eot_samples, bool) or not isinstance(eot_samples, int) or eot_samples < 1:
             raise ValueError(f"eot_samples must be an integer >= 1, got {eot_samples!r}")
-        step_size = (eps / 4.0) if alpha is None else alpha
-        super().__init__(vlm, eps=eps, alpha=step_size, steps=steps, mode=mode)
-        self.defense = defense
+        if not is_random and eot_samples != 1:
+            raise ValueError(
+                f"{type(defense).__name__} is deterministic, so its {eot_samples} "
+                "samples would be identical; use eot_samples=1"
+            )
+        # A private copy: reseeding it never advances the caller's defense RNG.
+        super().__init__(
+            vlm, eps, alpha=alpha, steps=steps, mode=mode, seed=seed,
+            defense=copy.deepcopy(defense),
+        )
         self.eot_samples = eot_samples
-        self.random_start = random_start
-        self.seed = seed
+        self._reseed()
+
+    def _reseed(self) -> None:
+        """Restart every random defense's draws from the attack seed.
+
+        A defense with a ``seed`` attribute is given the seed that drives it,
+        so :meth:`config` records the draws that were actually used.
+        """
+        for offset, d in enumerate(_random_defenses(self.defense)):
+            seed = self.seed + offset
+            if hasattr(d, "seed"):
+                d.seed = seed
+            d.reset_seed(seed)
 
     def config(self) -> dict[str, Any]:
-        cfg = super().config()
-        cfg["params"]["eot_samples"] = self.eot_samples
-        cfg["params"]["random_start"] = self.random_start
-        return cfg
+        config = super().config()
+        config["params"]["eot_samples"] = self.eot_samples
+        return config
+
+    def label(
+        self,
+        x: Tensor,
+        question: str,
+        human_answers: Optional[Sequence[str]] = None,
+    ) -> str:
+        """As :meth:`Attack.label`, on the first draw of a random defense."""
+        self._reseed()
+        return super().label(x, question, human_answers)
 
     def run(self, x: Tensor, question: str, answer: str) -> Tensor:
-        self.check_input(x)
-        self.losses = []
-        x_clean = x.detach()
-        if self.eps == 0:
-            return x_clean.clone()
+        self._reseed()
+        return super().run(x, question, answer)
 
-        if self.random_start:
-            gen: Optional[torch.Generator] = None
-            if self.seed is not None:
-                gen = torch.Generator(device="cpu")
-                gen.manual_seed(self.seed)
-            noise = torch.empty(x_clean.shape, dtype=x_clean.dtype, device="cpu").uniform_(
-                -self.eps, self.eps, generator=gen
-            )
-            x_adv = self.project(x_clean + noise.to(device=x_clean.device), x_clean)
-        else:
-            x_adv = x_clean.clone()
+    def gradient(self, x: Tensor, question: str, answer: str) -> Tensor:
+        """Mean gradient over ``eot_samples`` draws; logs their mean loss."""
+        start = len(self.losses)
+        total = torch.zeros_like(x, dtype=torch.promote_types(x.dtype, torch.float32))
+        for _ in range(self.eot_samples):
+            total += super().gradient(x, question, answer)
+        samples = self.losses[start:]
+        del self.losses[start:]
+        self.losses.append(sum(samples) / len(samples))
+        return (total / self.eot_samples).to(dtype=x.dtype)
 
-        for _ in range(self.steps):
-            loss, grad = eot_gradient(
-                self.vlm,
-                x_adv,
-                question,
-                answer,
-                self.mode,
-                defense=self.defense,
-                k=self.eot_samples,
-            )
-            self.losses.append(loss)
-            x_adv = self.project(x_adv + self.alpha * grad.sign(), x_clean)
-
-        return x_adv.detach()
-
-
-def eot_pgd_attack(
-    scalar_loss_fn: Callable[[Tensor], Tensor],
-    x: Tensor,
-    defense: Defense,
-    *,
-    eps: float = 8 / 255,
-    alpha: Optional[float] = None,
-    steps: int = 10,
-    eot_samples: int = 5,
-    random_start: bool = True,
-    seed: Optional[int] = None,
-) -> Tensor:
-    """Functional EOT-PGD-10 over ``eot_samples`` draws for scalar PyTorch losses."""
-    _validate_image_batch(x)
-    if eps < 0.0:
-        raise ValueError("eps must be >= 0")
-    if steps < 0:
-        raise ValueError("steps must be >= 0")
-    if isinstance(eot_samples, bool) or not isinstance(eot_samples, int) or eot_samples < 1:
-        raise ValueError("eot_samples must be an integer >= 1")
-
-    step_size = (eps / 4.0) if alpha is None else float(alpha)
-    if step_size < 0.0:
-        raise ValueError("alpha must be >= 0")
-
-    x_clean = x.detach()
-    if eps == 0.0 or steps == 0:
-        return x_clean.clone()
-
-    if random_start:
-        gen: Optional[torch.Generator] = None
-        if seed is not None:
-            gen = torch.Generator(device="cpu")
-            gen.manual_seed(seed)
-        noise = torch.empty(x_clean.shape, dtype=x_clean.dtype, device="cpu").uniform_(
-            -eps, eps, generator=gen
-        )
-        x_adv = (x_clean + noise.to(device=x_clean.device)).clamp(0.0, 1.0)
-    else:
-        x_adv = x_clean.clone()
-
-    lower = (x_clean - eps).clamp(0.0, 1.0)
-    upper = (x_clean + eps).clamp(0.0, 1.0)
-
-    for _ in range(steps):
-        grad_accum = torch.zeros_like(x_adv, dtype=torch.float32)
-        for _ in range(eot_samples):
-            x_in = x_adv.detach().requires_grad_(True)
-            defended = defense.defend(x_in)
-            if defended.grad_fn is None:
-                raise ValueError(
-                    f"{type(defense).__name__} detached its output; EOT requires a "
-                    "differentiable defense."
-                )
-            loss = scalar_loss_fn(defended)
-            (grad_x,) = torch.autograd.grad(loss, x_in)
-            grad_accum.add_(grad_x.detach().to(dtype=torch.float32))
-        with torch.no_grad():
-            x_adv = x_adv + step_size * (grad_accum / eot_samples).to(dtype=x_adv.dtype).sign()
-            x_adv = torch.max(torch.min(x_adv, upper), lower).clamp(0.0, 1.0)
-
-    return x_adv.detach()
+    def __repr__(self) -> str:
+        return super().__repr__()[:-1] + f", eot_samples={self.eot_samples})"
