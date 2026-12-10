@@ -1,9 +1,9 @@
-model,vision_encoder,attack,eps,steps,defense,defense_params,adaptive,seed,n_examples,accuracy,untargeted_asr,untargeted_asr_num,untargeted_asr_denom,baseline,correct_rule,targeted_asr,targeted_asr_num,targeted_asr_denom,median_latency_ms,mean_latency_ms
-llava-1.5-7b-4bit,clip-vit-l-336,embed_pooled@clip-vit-large-patch14-336,0.03137254901960784,30,none,{},False,0,200,0.570500,0.318519,43,135,matched_defense,vqa_acc >= 1,,,,530.913115,553.036932
-llava-1.5-7b-4bit,clip-vit-l-336,embed_spectral@clip-vit-large-patch14-336,0.03137254901960784,10,none,{},False,0,200,0.531500,0.377778,51,135,matched_defense,vqa_acc >= 1,,,,530.870835,549.426881
-llava-1.5-7b-4bit,clip-vit-l-336,none,0.0,0,none,{},False,0,200,0.735000,,,,,vqa_acc >= 1,,,,530.789528,553.971721
-llava-1.5-7b-4bit,clip-vit-l-336,random_noise,0.03137254901960784,0,none,{},False,0,200,0.748500,0.037037,5,135,matched_defense,vqa_acc >= 1,,,,530.726765,553.025886
-qwen2.5-vl-3b,qwen2.5-vl,embed_pooled@clip-vit-large-patch14-336,0.03137254901960784,30,none,{},False,0,200,0.765000,0.050360,7,139,matched_defense,vqa_acc >= 1,,,,210.506817,224.152881
-qwen2.5-vl-3b,qwen2.5-vl,embed_spectral@clip-vit-large-patch14-336,0.03137254901960784,10,none,{},False,0,200,0.704000,0.143885,20,139,matched_defense,vqa_acc >= 1,,,,210.450909,223.390146
-qwen2.5-vl-3b,qwen2.5-vl,none,0.0,0,none,{},False,0,200,0.779000,,,,,vqa_acc >= 1,,,,210.240998,225.002769
-qwen2.5-vl-3b,qwen2.5-vl,random_noise,0.03137254901960784,0,none,{},False,0,200,0.783000,0.021583,3,139,matched_defense,vqa_acc >= 1,,,,210.268311,223.800763
+model,vision_encoder,attack,eps,steps,defense,defense_params,adaptive,seed,n_examples,accuracy,untargeted_asr,untargeted_asr_num,untargeted_asr_denom,baseline,correct_rule,targeted_asr,targeted_asr_num,targeted_asr_denom,targeted_excluded,median_latency_ms,mean_latency_ms
+llava-1.5-7b-4bit,clip-vit-l-336,embed_pooled@clip-vit-large-patch14-336,0.03137254901960784,30,none,{},False,0,200,0.570500,0.318519,43,135,matched_defense,vqa_acc >= 1,,,,,530.913115,553.036932
+llava-1.5-7b-4bit,clip-vit-l-336,embed_spectral@clip-vit-large-patch14-336,0.03137254901960784,10,none,{},False,0,200,0.531500,0.377778,51,135,matched_defense,vqa_acc >= 1,,,,,530.870835,549.426881
+llava-1.5-7b-4bit,clip-vit-l-336,none,0.0,0,none,{},False,0,200,0.735000,,,,,vqa_acc >= 1,,,,,530.789528,553.971721
+llava-1.5-7b-4bit,clip-vit-l-336,random_noise,0.03137254901960784,0,none,{},False,0,200,0.748500,0.037037,5,135,matched_defense,vqa_acc >= 1,,,,,530.726765,553.025886
+qwen2.5-vl-3b,qwen2.5-vl,embed_pooled@clip-vit-large-patch14-336,0.03137254901960784,30,none,{},False,0,200,0.765000,0.050360,7,139,matched_defense,vqa_acc >= 1,,,,,210.506817,224.152881
+qwen2.5-vl-3b,qwen2.5-vl,embed_spectral@clip-vit-large-patch14-336,0.03137254901960784,10,none,{},False,0,200,0.704000,0.143885,20,139,matched_defense,vqa_acc >= 1,,,,,210.450909,223.390146
+qwen2.5-vl-3b,qwen2.5-vl,none,0.0,0,none,{},False,0,200,0.779000,,,,,vqa_acc >= 1,,,,,210.240998,225.002769
+qwen2.5-vl-3b,qwen2.5-vl,random_noise,0.03137254901960784,0,none,{},False,0,200,0.783000,0.021583,3,139,matched_defense,vqa_acc >= 1,,,,,210.268311,223.800763
