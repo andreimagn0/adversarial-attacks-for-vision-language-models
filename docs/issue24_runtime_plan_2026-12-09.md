@@ -22,3 +22,5 @@ Proposed owner allocation follows the existing tracks: Nitin maintains runner, f
 The course backend currently supports clean Qwen/LLaVA and nonadaptive Qwen FGSM/BIM/PGD. It rejects adaptive configurations explicitly. Generic runner orchestration supports per-defense regeneration, but real BPDA/EOT backend integration remains #27/#28; do not mark adaptive research finished or estimate EOT from unmeasured timings. No new 200-question full grid has been launched by this ticket.
 
 Final reconciled source passed the full 388-test suite (6 skipped), followed by the real GPU workflow at 22:02:27–22:05:05 Pacific. Qwen PGD again produced 16 rows and resumed with zero additions. [Final integration evidence](evidence/issue24/final-integration-2026-12-09/).
+
+Current-main compatibility: 413 tests passed (6 skipped); real GPU workflow completed 22:10:48–22:12:32 Pacific, with 16 Qwen PGD/defense rows and zero additions on restart. [Evidence](evidence/issue24/main-compatible-2026-12-09/).
