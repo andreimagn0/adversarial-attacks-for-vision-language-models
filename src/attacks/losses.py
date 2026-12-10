@@ -34,7 +34,7 @@ its ``pixel_values`` are discarded. Nothing here loads weights.
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Dict, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 
 import torch
 from PIL import Image
@@ -200,6 +200,8 @@ def loss_fn(
     question: str,
     answer: str,
     mode: str,
+    *,
+    defense: Optional[Callable[[Tensor], Tensor]] = None,
 ) -> Tuple[float, Tensor]:
     """Attack objective to **maximize** and its gradient w.r.t. the image.
 
@@ -214,6 +216,10 @@ def loss_fn(
         answer: the model's raw clean prediction from :func:`untargeted_label`
             (``"untargeted"``) or the target string (``"targeted"``).
         mode: ``"untargeted"`` or ``"targeted"``; see the module docstring.
+        defense: optional callable ``(1,3,H,W) -> (1,3,H,W)`` applied in ``[0,1]``
+            pixel space before :func:`to_qwen_inputs`. Its output must keep a
+            gradient path to ``x``: wrap defenses that detach (JPEG, bit depth)
+            in :class:`src.attacks.bpda.BPDADefense`.
 
     Returns:
         ``(loss, grad)``: ``loss`` is a Python float, ``+CE`` (untargeted) or
@@ -227,16 +233,38 @@ def loss_fn(
     already on, it must be non-reentrant, or ``torch.autograd.grad`` fails.
 
     Raises ``ValueError``/``TypeError`` on invalid arguments, on a tokenizer
-    boundary mismatch, or if the processor's image grid or image placeholder
-    count does not match ``x``.
+    boundary mismatch, if the processor's image grid or image placeholder
+    count does not match ``x``, or if ``defense`` changes the image's shape,
+    dtype or device, leaves [0, 1], or cuts the gradient path to ``x``.
     """
     _check_arguments(model, x, answer, mode)
     height, width = x.shape[-2:]
     image_processor = processor.image_processor
 
     with torch.enable_grad():
+        model_in = x
+        if defense is not None:
+            name = type(getattr(defense, "__self__", defense)).__name__
+            model_in = defense(x)
+            if (
+                not isinstance(model_in, Tensor)
+                or (model_in.shape, model_in.dtype, model_in.device)
+                != (x.shape, x.dtype, x.device)
+            ):
+                raise ValueError(
+                    f"defense {name} must return a tensor with the shape, dtype and "
+                    f"device of x ({tuple(x.shape)}, {x.dtype}, {x.device})"
+                )
+            if not model_in.requires_grad:
+                raise ValueError(
+                    f"defense {name} cut the gradient path to x; "
+                    "wrap non-differentiable defenses (JPEG, bit depth) in BPDADefense"
+                )
+            low, high = model_in.detach().aminmax()
+            if not (low.item() >= 0 and high.item() <= 1):
+                raise ValueError(f"defense {name} returned values outside [0, 1]")
         pixel_values, grid_thw = to_qwen_inputs(
-            x, image_processor.image_mean, image_processor.image_std
+            model_in, image_processor.image_mean, image_processor.image_std
         )
         inputs, labels = _build_inputs(
             processor, question, answer, height, width, score_end=mode == "targeted"
@@ -277,8 +305,14 @@ def loss_fn(
             ce = model(**inputs, labels=labels.to(device), use_cache=False).loss
             objective = ce if mode == "untargeted" else -ce
             # Inside the try: checkpointed layers are recomputed during backward.
-            (grad,) = torch.autograd.grad(objective, x)
+            (grad,) = torch.autograd.grad(objective, x, allow_unused=True)
         finally:
             model.train(was_training)
+        if grad is None:  # only possible with a defense that ignores x
+            raise ValueError(
+                f"defense {type(getattr(defense, '__self__', defense)).__name__} "
+                "output does not depend on x; "
+                "no gradient reaches the image"
+            )
 
     return float(objective.item()), grad.detach()
