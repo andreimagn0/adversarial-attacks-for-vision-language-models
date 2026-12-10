@@ -248,8 +248,15 @@ def evaluation_config(args):
     # Resuming without explicit pins reuses the run's own commits. Resolving the
     # default branch again would fail the identity check once the Hub moves on,
     # and would need the network even when every row is already done.
-    if revision is None and processor_revision is None and output is not None:
-        revision, processor_revision = recorded_checkpoint(output, args.model) or (None, None)
+    # Each omitted pin falls back separately, so repeating a command that gave
+    # only --processor-revision also resumes. The recorded processor commit
+    # applies only alongside the recorded model commit it was run with.
+    recorded = recorded_checkpoint(output, args.model) if output is not None else None
+    if recorded is not None:
+        if revision is None:
+            revision = recorded[0]
+        if processor_revision is None and revision == recorded[0]:
+            processor_revision = recorded[1]
     checkpoint = resolve_model_revisions(args.model, revision=revision,
                                          processor_revision=processor_revision)
     manifest = json.loads(args.manifest.read_text())
@@ -278,13 +285,17 @@ def evaluate(args):
     config = evaluation_config(args)
     backend = EnsembleBackend(config)
     count = run(config, backend, args.output, warmup=getattr(args, "warmup", 1))
-    if backend.wrapper is not None and not (args.output / "model.json").exists():
+    # Written by the first invocation that completes, loaded or not: a crash
+    # after the last row must not leave every later (load-free) resume without it.
+    if not (args.output / "model.json").exists():
+        checkpoint = json.loads(config["provenance"])["checkpoint"]
+        loaded = getattr(getattr(backend.wrapper, "model", None), "config", None)
         _atomic_json(args.output / "model.json", {"model": args.model,
-            "hf_revision": json.loads(config["provenance"])["checkpoint"]["revision"],
-            "model_id": backend.wrapper.model_id,
-            "checkpoint": json.loads(config["provenance"])["checkpoint"],
-            "resolved_revision": getattr(
-                backend.wrapper.model.config, "_commit_hash", None), "environment": environment()})
+            "hf_revision": checkpoint["revision"], "model_id": checkpoint["model_id"],
+            "checkpoint": checkpoint,
+            # Commit the loaded weights reported; None when this invocation loaded nothing.
+            "resolved_revision": getattr(loaded, "_commit_hash", None),
+            "environment": environment()})
     print(f"Wrote {count} new rows", flush=True)
 
 

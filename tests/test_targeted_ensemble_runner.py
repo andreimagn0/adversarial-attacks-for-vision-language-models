@@ -265,6 +265,58 @@ class GenerationTests(unittest.TestCase):
         self.assertFalse((self.args.output / "generation.json").exists())
 
 
+    def test_model_json_survives_a_crash_after_the_last_row(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
+                         eps=2, output=self.root / "artifacts/eval", revision="a" * 40,
+                         processor_revision="b" * 40)
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash="a" * 40)),
+                                  answer=lambda image, question: "cat")
+        real_atomic_json = command._atomic_json
+        def crash_on_model_json(path, value):
+            if Path(path).name == "model.json":
+                raise KeyboardInterrupt  # killed after results.jsonl is complete
+            real_atomic_json(path, value)
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.eval.ensemble_backend.ROOT", self.root), \
+             patch("src.models.load_model", return_value=wrapper) as loader, \
+             redirect_stdout(io.StringIO()):
+            with patch.object(command, "_atomic_json", crash_on_model_json), \
+                 self.assertRaises(KeyboardInterrupt):
+                command.evaluate(args)
+            self.assertFalse((args.output / "model.json").exists())
+            command.evaluate(args)  # completed resume: no load, but metadata is written
+        self.assertEqual(loader.call_count, 1)
+        model = json.loads((args.output / "model.json").read_text())
+        self.assertEqual(model["checkpoint"]["processor_revision"], "b" * 40)
+        self.assertIsNone(model["resolved_revision"])
+
+    def test_resume_repeating_only_processor_revision_keeps_model_pin(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
+                         eps=2, output=self.root / "artifacts/eval", revision=None,
+                         processor_revision="b" * 40)
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash="a" * 40)),
+                                  answer=lambda image, question: "cat")
+        snapshot = lambda commit: f"/cache/models--qwen/snapshots/{commit}/config.json"
+        hub = SimpleNamespace(hf_hub_download=Mock(return_value=snapshot("a" * 40)))
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.eval.ensemble_backend.ROOT", self.root), \
+             patch.dict("sys.modules", {"huggingface_hub": hub}), \
+             patch("src.models.load_model", return_value=wrapper), \
+             redirect_stdout(io.StringIO()):
+            command.evaluate(args)
+            hub.hf_hub_download.reset_mock(return_value=True)
+            hub.hf_hub_download.return_value = snapshot("c" * 40)  # main moved on
+            command.evaluate(args)
+            hub.hf_hub_download.assert_not_called()
+            # A different explicit model pin is a different run, never the old processor.
+            args.revision = "c" * 40
+            args.processor_revision = None
+            with self.assertRaisesRegex(ValueError, "identity changed"):
+                command.evaluate(args)
+
+
 class ProvenanceTests(unittest.TestCase):
     def test_weight_hash_tracks_values_dtype_shape_and_bfloat16(self):
         model = torch.nn.Linear(2, 2, bias=False).to(dtype=torch.bfloat16)

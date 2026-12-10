@@ -100,11 +100,13 @@ snapshot. A changed resolved commit changes the run identity and cannot append
 to old rows. Loaded model config revisions, when exposed, are checked against
 the identity too. Cached-revision helpers remain for legacy injected wrappers
 and surrogate diagnostics, rather than deciding which weights a pinned loader
-uses. `model.json` keeps the first run's model and environment metadata.
+uses. `model.json` is written once, by the first evaluate invocation that
+completes, and is never rewritten.
 
-Without `--revision` or `--processor-revision`, a rerun into an existing output
-directory reuses the commits pinned in that directory's `run.json`, so a resume
-neither contacts the Hub nor fails when the default branch has moved. A new
+A rerun into an existing output directory reuses the commits pinned in that
+directory's `run.json` for whichever of `--revision` and `--processor-revision`
+it omits, so a resume neither contacts the Hub nor fails when the default
+branch has moved. A new
 output directory resolves the default branch when it starts, so separate epsilon
 directories started at different times can pin different commits. For a study,
 resolve the commit once and pass it as `--revision` to every evaluate command.
