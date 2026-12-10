@@ -15,3 +15,5 @@ Both target VLMs evaluated the same ten questions at clean/2/4/8, producing 80 r
 Generation resume reused all cached PNGs; each of eight transfer resumes wrote zero new rows. The complete reconciled CPU suite passed 388 tests (6 skipped); original frozen-run suite passed 371 (6 skipped). Loading is excluded from inference timing even with warmup=0, and completed resumes do not load the VLM.
 
 Final reconciled-source GPU check completed 22:02:27–22:05:05 Pacific: one real-surrogate example, Qwen transfer, plus the course PGD integration. Both transfer and course restarts wrote zero rows. [Passing final integration evidence](evidence/issue22/final-integration-2026-12-09/). Concurrent revision-only pinning was reconciled by retaining the tested, stronger model-and-processor pin implementation.
+
+After merging current main (including 7B support and white-box sweep), 413 tests passed (6 skipped). Fresh real GPU compatibility workflow ran 22:10:48–22:12:32 Pacific, including surrogate generation/reuse, Qwen transfer/restart and Qwen PGD/defense integration/restart. [Current-main compatibility evidence](evidence/issue22/main-compatible-2026-12-09/).
