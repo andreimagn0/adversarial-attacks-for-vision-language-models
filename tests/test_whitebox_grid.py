@@ -85,6 +85,35 @@ class WhiteboxGridTests(unittest.TestCase):
             self.assertEqual(written, 2)
             self.assertTrue((tmp / "out" / "results.jsonl").exists())
 
+    def test_adaptive_bpda_label_comes_from_the_defended_clean_image(self):
+        from unittest import mock
+
+        from src.defenses import JPEGDefense
+
+        x_clean = torch.rand(1, 3, 336, 336)
+        backend = WhiteboxBackend.__new__(WhiteboxBackend)
+        backend._vlm = _FakeVLM()
+        backend._clean_cache = {"100": x_clean}
+        example = {"example_id": "100", "question": "What animal?", "answers": ["cat"] * 10}
+        attack_cfg = {"name": "pgd", "eps": 8 / 255, "steps": 2, "params": {"target": None}}
+
+        def fake_loss(_model, _processor, x, _q, _a, _mode, *, defense=None):
+            return 0.0, torch.ones_like(x)
+
+        seen = []
+
+        def fake_label(_vlm, image, _question, _answers=None):
+            seen.append(image)
+            return "cat"
+
+        with mock.patch("src.attacks.attack.untargeted_label", side_effect=fake_label), \
+                mock.patch("src.attacks.attack.loss_fn", side_effect=fake_loss):
+            backend.craft(example, attack_cfg, {"name": "jpeg", "params": {"quality": 75}}, 42)
+            backend.craft(example, attack_cfg, None, 42)
+
+        torch.testing.assert_close(seen[0], JPEGDefense(75).defend(x_clean), rtol=0, atol=0)
+        self.assertIs(seen[1], x_clean)  # standard attack: undefended clean image
+
 
 if __name__ == "__main__":
     unittest.main()

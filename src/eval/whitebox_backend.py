@@ -18,7 +18,7 @@ from PIL import Image
 import torch
 from torch import Tensor
 
-from src.attacks import FGSM, untargeted_label
+from src.attacks import FGSM
 from src.defenses import (
     BitDepthDefense,
     Defense,
@@ -184,9 +184,11 @@ class WhiteboxBackend:
         if mode == "targeted":
             label = str(params["target"])
         else:
-            label = untargeted_label(
-                self._vlm, x_clean, example["question"], example["answers"]
-            )
+            # atk.label() answers on the *defended* clean image when the attack
+            # carries a defense (adaptive, #27/#28), so the attack moves the
+            # defended model away from what it actually answers. Without a
+            # defense it is the same as untargeted_label on x_clean.
+            label = atk.label(x_clean, example["question"], example["answers"])
         return atk.run(x_clean, example["question"], label)
 
     def save_png(self, image: Tensor, path: Path) -> None:
