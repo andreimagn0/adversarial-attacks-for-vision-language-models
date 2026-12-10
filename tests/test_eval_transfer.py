@@ -214,6 +214,13 @@ class EvaluateTests(TempCase):
         with self.assertRaisesRegex(ValueError, "not in the selected split"):
             et.existing_keys(output, model=LLAVA, allowed_ids=["11"])
 
+    def test_refuses_another_clean_seed(self):
+        self.fx.attack(11, 8)
+        output = self.run_eval(self.fx.items())
+        et.existing_keys(output, model=LLAVA, allowed_ids=["11", "22"], clean_seed=0)
+        with self.assertRaisesRegex(ValueError, "--seed 0, not 1"):
+            et.existing_keys(output, model=LLAVA, allowed_ids=["11", "22"], clean_seed=1)
+
 
 class SummaryTests(TempCase):
     def test_asr_and_encoder_labels(self):

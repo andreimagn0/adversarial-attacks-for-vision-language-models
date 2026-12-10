@@ -354,19 +354,22 @@ all 14 required fields:
 | `latency_ms` | `float` | Per-example latency in milliseconds (`>= 0.0`) |
 | `seed` | `int` | Random seed for the run |
 
-Aggregate any set of JSONL files or directories into a single summary CSV:
+Aggregate the JSONL files of one run directory into a summary CSV:
 
 ```bash
-python3 scripts/aggregate.py results/ -o results/summary.csv
+python3 scripts/aggregate.py results/transfer/ -o results/transfer/summary.csv
 ```
+
+Aggregate each directory under `results/` on its own. Different runs repeat some
+clean conditions, and the aggregator rejects them together as duplicate rows.
 
 The summary CSV has one row per condition **per seed**. To also get one row
 per condition with metrics averaged across seeds (`<metric>_mean`,
 `<metric>_std`, plus `n_seeds` and `seeds`), add `--seed-avg-output`:
 
 ```bash
-python3 scripts/aggregate.py results/ -o results/summary.csv \
-    --seed-avg-output results/summary_seed_avg.csv
+python3 scripts/aggregate.py results/transfer/ -o results/transfer/summary.csv \
+    --seed-avg-output results/transfer/summary_seed_avg.csv
 ```
 
 No model accuracy, ASR, or experiment-runtime results are claimed here.

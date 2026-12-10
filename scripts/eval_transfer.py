@@ -31,7 +31,12 @@ budget as the attacks, chosen without any model. The noise is a function of
 ``--seed + question_id``, so no images are saved.
 
 Re-running skips rows already in the output file, so the noise rows can be
-added to a finished run. Dev and eval runs need different ``--out`` directories.
+added to a finished run. Dev and eval runs need different ``--out`` directories,
+and ``--seed`` must match the clean rows already there.
+
+A finished row is recognized by example, attack, eps, steps and seed, not by
+image content. After re-crafting attacked images, use a new ``--out``, or the
+old results are kept.
 
 Usage (from the repo root, on a GPU session):
     uv run python -m scripts.eval_transfer --model llava-1.5-7b-4bit --attacks results/embedding_attack
@@ -219,7 +224,9 @@ def load_pixels(item: Item, clean: torch.Tensor) -> torch.Tensor:
     return pixels
 
 
-def existing_keys(path: str | Path, *, model: str, allowed_ids: Iterable[str]) -> set:
+def existing_keys(
+    path: str | Path, *, model: str, allowed_ids: Iterable[str], clean_seed: Optional[int] = None
+) -> set:
     """Item keys already in ``path``; refuses a file this run must not append to."""
     path = Path(path)
     if not path.exists():
@@ -234,6 +241,11 @@ def existing_keys(path: str | Path, *, model: str, allowed_ids: Iterable[str]) -
             raise ValueError(
                 f"{path} has example {row.example_id!r}, which is not in the selected split; "
                 "use another --out"
+            )
+        if clean_seed is not None and row.attack == CLEAN and row.seed != clean_seed:
+            raise ValueError(
+                f"{path} has clean rows made with --seed {row.seed}, not {clean_seed}; "
+                "use that seed or another --out"
             )
         key = (row.example_id, row.attack, row.eps, row.steps, row.seed)
         if key in seen:
@@ -553,7 +565,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     output = args.out / f"{args.model}.jsonl"
     done = existing_keys(output, model=args.model,
-                         allowed_ids=[str(ex.question_id) for ex in split_examples])
+                         allowed_ids=[str(ex.question_id) for ex in split_examples],
+                         clean_seed=args.seed)
     pending = [item for item in items if item.key not in done]
 
     # Fail on a missing or over-budget image before loading any weights.
