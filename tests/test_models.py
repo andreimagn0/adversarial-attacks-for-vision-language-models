@@ -5,6 +5,8 @@ Real-model behavior is checked on GPU with scripts/check_models.py.
 
 import importlib.util
 import unittest
+from unittest.mock import patch, Mock
+from types import SimpleNamespace
 
 import numpy as np
 from PIL import Image
@@ -166,6 +168,32 @@ class PromptAndRegistryTests(unittest.TestCase):
         self.assertGreater(kept["vision_tower"], 0)
         self.assertGreater(quantized["language_model"], 0)
         self.assertEqual(kept["language_model"], 0)
+
+
+class CheckpointPinTests(unittest.TestCase):
+    def test_model_dispatch_forwards_both_revision_pins(self):
+        import src.models as models
+        loader = Mock(return_value="wrapper")
+        with patch.dict(models._LOADERS, {"fixture": loader}):
+            self.assertEqual(models.load_model("fixture", device="cpu", seed=4,
+                revision="a" * 40, processor_revision="b" * 40), "wrapper")
+        loader.assert_called_once_with(device="cpu", seed=4,
+            revision="a" * 40, processor_revision="b" * 40)
+
+    def test_mutable_refs_resolve_to_snapshot_commits_and_pins_need_no_lookup(self):
+        import src.models as models
+        downloader = Mock(side_effect=[
+            "/cache/models--qwen/snapshots/" + "a" * 40 + "/config.json",
+            "/cache/models--qwen/snapshots/" + "b" * 40 + "/config.json"])
+        with patch.dict("sys.modules", {"huggingface_hub": SimpleNamespace(hf_hub_download=downloader)}):
+            resolved = models.resolve_model_revisions("qwen2.5-vl-3b",
+                revision="main", processor_revision="processor-branch")
+            self.assertEqual(resolved["revision"], "a" * 40)
+            self.assertEqual(resolved["processor_revision"], "b" * 40)
+            downloader.reset_mock()
+            self.assertEqual(models.resolve_model_revisions("qwen2.5-vl-3b",
+                revision="c" * 40)["processor_revision"], "c" * 40)
+            downloader.assert_not_called()
 
 
 class AnswerTests(unittest.TestCase):

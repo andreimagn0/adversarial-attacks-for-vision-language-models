@@ -49,7 +49,8 @@ class LlavaVL(VLMWrapper):
         return inputs
 
 
-def load_llava(device: str = "cuda:0", seed: int = DEFAULT_SEED) -> LlavaVL:
+def load_llava(device: str = "cuda:0", seed: int = DEFAULT_SEED, *,
+               revision: str | None = None, processor_revision: str | None = None) -> LlavaVL:
     """Load LLaVA-1.5-7B with an NF4 language model, frozen and in eval mode."""
     from transformers import (
         AutoProcessor,
@@ -65,7 +66,9 @@ def load_llava(device: str = "cuda:0", seed: int = DEFAULT_SEED) -> LlavaVL:
         bnb_4bit_compute_dtype=torch.bfloat16,
         llm_int8_skip_modules=SKIP_MODULES,
     )
-    processor = AutoProcessor.from_pretrained(MODEL_ID)
+    processor_kwargs = {"revision": processor_revision or revision} if processor_revision or revision else {}
+    model_kwargs = {"revision": revision} if revision else {}
+    processor = AutoProcessor.from_pretrained(MODEL_ID, **processor_kwargs)
     model = LlavaForConditionalGeneration.from_pretrained(
         MODEL_ID,
         quantization_config=quantization_config,
@@ -73,6 +76,7 @@ def load_llava(device: str = "cuda:0", seed: int = DEFAULT_SEED) -> LlavaVL:
         attn_implementation="sdpa",
         low_cpu_mem_usage=True,  # team default from #2; a no-op in transformers 5
         device_map=device,
+        **model_kwargs,
     )
     model.requires_grad_(False)
     model.eval()

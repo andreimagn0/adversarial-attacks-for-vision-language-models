@@ -79,13 +79,16 @@ def _load_qwen_model(
     device: str = "cuda:0",
     seed: int = DEFAULT_SEED,
     four_bit: bool = False,
+    revision: str | None = None,
+    processor_revision: str | None = None,
 ) -> _QwenT:
     """Load a Qwen2.5-VL model (bf16 or 4-bit NF4 LLM) frozen and in eval mode."""
     from transformers import AutoProcessor, Qwen2_5_VLForConditionalGeneration, set_seed
     from transformers.image_processing_utils import SizeDict
 
     set_seed(seed)
-    processor = AutoProcessor.from_pretrained(model_id)
+    processor_kwargs = {"revision": processor_revision or revision} if processor_revision or revision else {}
+    processor = AutoProcessor.from_pretrained(model_id, **processor_kwargs)
     # Pin min_pixels = max_pixels = 336*336. Passing min_pixels/max_pixels to
     # from_pretrained (as the smoke script does) also works, but transformers 5.23
     # forwards them to every processor call and emits a FutureWarning each time.
@@ -98,6 +101,8 @@ def _load_qwen_model(
         "low_cpu_mem_usage": True,  # team default from #2; a no-op in transformers 5
         "device_map": device,
     }
+    if revision is not None:
+        kwargs["revision"] = revision
     if four_bit:
         from transformers import BitsAndBytesConfig
 
@@ -113,16 +118,16 @@ def _load_qwen_model(
     return wrapper_cls(model, processor)
 
 
-def load_qwen(device: str = "cuda:0", seed: int = DEFAULT_SEED) -> QwenVL:
+def load_qwen(device: str = "cuda:0", seed: int = DEFAULT_SEED, *, revision: str | None = None, processor_revision: str | None = None) -> QwenVL:
     """Load Qwen2.5-VL-3B (bf16, sdpa) frozen and in eval mode."""
-    return _load_qwen_model(MODEL_ID, QwenVL, device=device, seed=seed, four_bit=False)
+    return _load_qwen_model(MODEL_ID, QwenVL, device=device, seed=seed, four_bit=False, revision=revision, processor_revision=processor_revision)
 
 
-def load_qwen_7b(device: str = "cuda:0", seed: int = DEFAULT_SEED) -> Qwen7BVL:
+def load_qwen_7b(device: str = "cuda:0", seed: int = DEFAULT_SEED, *, revision: str | None = None, processor_revision: str | None = None) -> Qwen7BVL:
     """Load Qwen2.5-VL-7B (bf16, sdpa) frozen and in eval mode."""
-    return _load_qwen_model(MODEL_ID_7B, Qwen7BVL, device=device, seed=seed, four_bit=False)
+    return _load_qwen_model(MODEL_ID_7B, Qwen7BVL, device=device, seed=seed, four_bit=False, revision=revision, processor_revision=processor_revision)
 
 
-def load_qwen_7b_4bit(device: str = "cuda:0", seed: int = DEFAULT_SEED) -> Qwen7B4BitVL:
+def load_qwen_7b_4bit(device: str = "cuda:0", seed: int = DEFAULT_SEED, *, revision: str | None = None, processor_revision: str | None = None) -> Qwen7B4BitVL:
     """Load Qwen2.5-VL-7B with an NF4 language model (vision tower in bf16)."""
-    return _load_qwen_model(MODEL_ID_7B, Qwen7B4BitVL, device=device, seed=seed, four_bit=True)
+    return _load_qwen_model(MODEL_ID_7B, Qwen7B4BitVL, device=device, seed=seed, four_bit=True, revision=revision, processor_revision=processor_revision)
