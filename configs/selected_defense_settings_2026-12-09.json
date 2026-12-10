@@ -1,0 +1,113 @@
+{
+  "selection_split": "dev",
+  "n_per_model": 50,
+  "seed": 0,
+  "max_drop_pp": 3.0,
+  "keep": 2,
+  "groups": [
+    {
+      "model": "qwen2.5-vl-3b",
+      "vision_encoder": "qwen2.5-vl",
+      "defense": "bit_depth",
+      "settings": [
+        {
+          "bits": 5
+        },
+        {
+          "bits": 4
+        }
+      ]
+    },
+    {
+      "model": "qwen2.5-vl-3b",
+      "vision_encoder": "qwen2.5-vl",
+      "defense": "gaussian_blur",
+      "settings": [
+        {
+          "sigma": 0.5
+        },
+        {
+          "sigma": 1.0
+        }
+      ]
+    },
+    {
+      "model": "qwen2.5-vl-3b",
+      "vision_encoder": "qwen2.5-vl",
+      "defense": "jpeg",
+      "settings": [
+        {
+          "quality": 90
+        },
+        {
+          "quality": 75
+        }
+      ]
+    },
+    {
+      "model": "qwen2.5-vl-3b",
+      "vision_encoder": "qwen2.5-vl",
+      "defense": "random_resize_pad",
+      "settings": [
+        {
+          "scale_range": [
+            0.9,
+            1.1
+          ]
+        }
+      ]
+    },
+    {
+      "model": "llava-1.5-7b-4bit",
+      "vision_encoder": "clip-vit-l-336",
+      "defense": "bit_depth",
+      "settings": [
+        {
+          "bits": 3
+        },
+        {
+          "bits": 5
+        }
+      ]
+    },
+    {
+      "model": "llava-1.5-7b-4bit",
+      "vision_encoder": "clip-vit-l-336",
+      "defense": "gaussian_blur",
+      "settings": [
+        {
+          "sigma": 0.5
+        },
+        {
+          "sigma": 1.0
+        }
+      ]
+    },
+    {
+      "model": "llava-1.5-7b-4bit",
+      "vision_encoder": "clip-vit-l-336",
+      "defense": "jpeg",
+      "settings": [
+        {
+          "quality": 75
+        },
+        {
+          "quality": 50
+        }
+      ]
+    },
+    {
+      "model": "llava-1.5-7b-4bit",
+      "vision_encoder": "clip-vit-l-336",
+      "defense": "random_resize_pad",
+      "settings": [
+        {
+          "scale_range": [
+            0.9,
+            1.1
+          ]
+        }
+      ]
+    }
+  ]
+}

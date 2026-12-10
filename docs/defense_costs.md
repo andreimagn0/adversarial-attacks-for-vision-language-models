@@ -1,7 +1,9 @@
 # Measure clean defense costs
 
-This workflow supports #23. The measurement run and committed defense settings
-are still outstanding. Current main provides random resizing/padding (#7),
+This workflow supports #23. The December 9, 2026 results are in
+[issue23_measurements_2026-12-09.md](issue23_measurements_2026-12-09.md), and the
+frozen settings are in `configs/selected_defense_settings_2026-12-09.json`.
+Current main provides random resizing/padding (#7),
 the model wrapper (#8), the VQA scorer (#9), and the result writer (#10).
 Run each model separately on the same fixed development IDs for setting selection.
 Reserve the fixed evaluation IDs for final measurements after settings are frozen. Use the
@@ -112,9 +114,10 @@ The selected-settings file is a measured parameter manifest, **not** an experime
 runner configuration. Its `groups` contain model, vision encoder, defense,
 and a list of selected `defense_params` objects. Copy each selected object into
 the corresponding #24 runner defense entry while preserving the model and seed;
-retain that runner's attack, subset, and other required fields. After real runs,
-review and commit the measured selection manifest under `configs/` and post the
-table on #23. Those steps remain blocked and are not represented by fixture tests.
+retain that runner's attack, subset, and other required fields. The file records
+`"selection_split": "dev"` only when every result row is a development example in
+`--manifest` (default `data/subset_vqav2.json`). After new runs, review and commit
+the selection manifest under `configs/` and post the table on #23.
 
 ## Verify the workflow
 
