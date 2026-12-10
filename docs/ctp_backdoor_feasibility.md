@@ -1,6 +1,6 @@
 # Issue #25: CTP Backdoor Feasibility Assessment (`arXiv:2512.00713`)
 
-**Decision:** **NO-GO** (defer CTP backdoor fine-tuning / `#32` to future work).
+**Decision:** **NO-GO** (defer CTP backdoor fine-tuning / [#32](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/32) to future work).
 
 ## 1. Summary of Shen et al. (arXiv:2512.00713)
 
@@ -15,11 +15,11 @@
 
 ## 2. Feasibility Estimate on Available Hardware
 
-- **Available GPU:** Course JupyterHub provides a single **A100 MIG `1g.10gb` slice (~10 GB VRAM)**, which is tighter than the 16 GB threshold noted in `#25`.
-- **LLaVA-1.5-7B memory & fidelity limits:** Loading 4-bit NF4 `llava-hf/llava-1.5-7b-hf` (~4.5–5.5 GB for weights and processor) leaves limited headroom inside 10 GB VRAM. While gradient accumulation at 1–4 samples per step reaches `batch_size = 96` in time rather than memory (and optimizer state for a ~20M-parameter MLP connector is only a few hundred MB), the real bottlenecks are **activation memory through the frozen 7B LLM** (576 image tokens per sample, even with gradient checkpointing) and **wall-clock time**. Moreover, training against a 4-bit NF4 LLM already departs from the paper's setup, so even a run that fit in memory would not faithfully reproduce the paper.
-- **Qwen2.5-VL-3B time limits:** Our PGD pipeline already backpropagates through `Qwen2.5-VL-3B` to the pixels on this slice, so memory alone does not rule out Qwen. For Qwen, the no-go rests on **wall-clock time**: training the auxiliary ViT concept classifier (20–50 epochs), running multi-epoch connector training with gradient accumulation, and running the full poisoned/clean evaluation across our preprocessing defenses would not fit alongside the core white-box, transfer, and adaptive grids (`#29`, `#30`) within ~2 days of compute.
+- **Available GPU:** Course JupyterHub provides a single **A100 MIG `1g.10gb` slice (~10 GB VRAM)**, which is tighter than the 16 GB threshold noted in [#25](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/25).
+- **LLaVA-1.5-7B memory & fidelity limits:** Loading 4-bit NF4 `llava-hf/llava-1.5-7b-hf` (~4.5–5.5 GB for the quantized weights) leaves limited headroom inside 10 GB VRAM. While gradient accumulation at 1–4 samples per step reaches `batch_size = 96` in time rather than memory (and optimizer state for a ~20M-parameter MLP connector is only a few hundred MB), the real bottlenecks are **activation memory through the frozen 7B LLM** (576 image tokens per sample, even with gradient checkpointing) and **wall-clock time**. Moreover, training against a 4-bit NF4 LLM already departs from the paper's setup, so even a run that fit in memory would not faithfully reproduce the paper.
+- **Qwen2.5-VL-3B time limits:** Our PGD pipeline already backpropagates through `Qwen2.5-VL-3B` to the pixels on this slice, so memory alone does not rule out Qwen. For Qwen, the no-go rests on **wall-clock time**: training the auxiliary ViT concept classifier (20–50 epochs), running multi-epoch connector training with gradient accumulation, and running the full poisoned/clean evaluation across our preprocessing defenses would not fit alongside the core white-box, transfer, and adaptive grids ([#29](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/29), [#30](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/30), [#27](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/27), [#28](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/28)) within ~2 days of compute.
 
-Accordingly, we mark `#25` as **NO-GO** and close `#32` as out-of-scope stretch work.
+Accordingly, we mark [#25](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/25) as **NO-GO** and close [#32](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/32) as "not run" for the reasons above.
 
 ## 3. Future-Work Paragraph for the Paper
 
