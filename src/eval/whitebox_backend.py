@@ -34,6 +34,15 @@ from src.models.preprocess import canonicalize, check_linf, load_png, save_adv_p
 
 LINF_TOLERANCE = 1e-3  # float slack on check_linf, in 1/255 units (clean images are 8-bit)
 
+# Attack params each adaptive family accepts; anything else is refused rather
+# than silently ignored. Standard attacks take only ``target``.
+FAMILY_PARAMS = {
+    None: {"target"},
+    "bpda": {"target"},
+    "gradient": {"target"},
+    "eot": {"target", "eot_samples"},
+}
+
 # Adaptive attack family per defense name (module docstring).
 ADAPTIVE_FAMILIES = {
     "jpeg": "bpda",
@@ -220,10 +229,19 @@ class WhiteboxBackend:
         mode = "targeted" if params.get("target") is not None else "untargeted"
 
         defense = build_defense(defense_cfg, seed=seed)
+        family = None if defense is None else ADAPTIVE_FAMILIES.get(defense_cfg["name"])
+        unknown = set(params) - FAMILY_PARAMS.get(family, set())
+        if unknown:
+            raise ValueError(
+                f"attack params {sorted(unknown)} do not apply to "
+                f"{family or 'standard'} {name}; they would be logged but ignored"
+            )
 
         if name == "fgsm":
             if defense is not None:
                 raise NotImplementedError("Adaptive FGSM is not part of #27/#28; use PGD.")
+            if steps != 1:
+                raise ValueError(f"FGSM is one step; config says steps={steps}")
             atk = FGSM(self._vlm, eps=eps, mode=mode)
         elif name == "bim":
             if defense is not None:
@@ -232,7 +250,6 @@ class WhiteboxBackend:
         elif name == "pgd":
             # ``seed`` is the runner's per-example seed: it fixes PGD's random
             # start, the same way for standard and adaptive runs.
-            family = None if defense is None else ADAPTIVE_FAMILIES.get(defense_cfg["name"])
             if defense is None:
                 atk = PGD(self._vlm, eps=eps, steps=steps, mode=mode, seed=seed)
             elif family == "bpda":

@@ -10,7 +10,8 @@ config per defense family (BPDA, gradient, EOT). The run identity pins the model
 commits and the source hashes of the code that crafts, predicts and scores
 (``whitebox_backend.SOURCE_GLOBS``): after changing any of that code, or if the
 hub moves an unpinned revision, the runner refuses to resume, and the grid must
-be rerun into a new ``--output-dir``. ``summary.csv`` aggregates every row.
+be rerun into a new ``--output-dir``. ``summary.csv`` aggregates only the
+expanded configs' rows, after checking that none is missing.
 """
 
 from __future__ import annotations
@@ -26,12 +27,14 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from scripts.aggregate import aggregate_rows, discover_jsonl_files, write_summary_csv
+from scripts.aggregate import aggregate_rows, write_summary_csv
 from src.eval import load_results
 from src.eval.runner import run, validate_config
 from src.eval.runner import canonical
+from src.eval.dataset import load_subset_manifest
 from src.eval.whitebox_backend import (
     ADAPTIVE_FAMILIES,
+    FAMILY_PARAMS,
     build_defense,
     create as create_backend,
     source_sha256,
@@ -132,6 +135,10 @@ def expand_grid_configs(
             if defense["name"] not in ADAPTIVE_FAMILIES:
                 raise ValueError(f"No adaptive attack for defense {defense['name']!r}")
             families.setdefault(ADAPTIVE_FAMILIES[defense["name"]], []).append(defense)
+        shared = dict(adaptive_atk.get("params", {}))
+        unknown = set(shared) - set().union(*FAMILY_PARAMS.values())
+        if unknown:
+            raise ValueError(f"unknown adaptive_attack params {sorted(unknown)}")
         for family, defenses in families.items():
             cfg = {
                 **base,
@@ -141,13 +148,59 @@ def expand_grid_configs(
                     "name": adaptive_atk["name"],
                     "eps": float(adaptive_atk["eps"]),
                     "steps": int(adaptive_atk["steps"]),
-                    "params": dict(adaptive_atk.get("params", {})),
+                    # Each family gets only the params its attack uses (e.g.
+                    # eot_samples goes to EOT only), so its row identity is exact.
+                    "params": {k: v for k, v in shared.items() if k in FAMILY_PARAMS[family]},
                 },
             }
             validate_config(cfg)
             configs.append((f"{adaptive_atk['name']}_eps{eps_tag}_adaptive_{family}", cfg))
 
     return configs
+
+
+def expected_rows(configs: list[tuple[str, dict[str, Any]]], n_examples: int) -> int:
+    """Rows a complete grid writes: one per example per defense, per config."""
+    return n_examples * sum(len(cfg["defenses"]) for _, cfg in configs)
+
+
+def collect_rows(
+    configs: list[tuple[str, dict[str, Any]]], out_root: Path, example_ids: set[str]
+) -> list[Any]:
+    """Rows of the expanded configs only, after checking none are missing.
+
+    Reads ``out_root/<run_name>/results.jsonl`` for each config, so stale run
+    directories from another grid are not aggregated. Raises ``ValueError``
+    unless every (config, defense) has exactly one row for each example.
+    """
+    from src.eval.runner import canonical as key
+
+    rows, problems = [], []
+    for run_name, cfg in configs:
+        path = out_root / run_name / "results.jsonl"
+        found = load_results([path]) if path.exists() else []
+        by_defense: dict[str, list[str]] = {}
+        for row in found:
+            by_defense.setdefault(
+                key({"name": row.defense, "params": row.defense_params}), []
+            ).append(row.example_id)
+        for defense in cfg["defenses"]:
+            ids = by_defense.pop(key(defense), [])
+            missing = example_ids - set(ids)
+            extra = len(ids) - len(set(ids)) + len(set(ids) - example_ids)
+            if missing or extra:
+                problems.append(
+                    f"{run_name} {key(defense)}: {len(missing)} missing, {extra} unexpected"
+                )
+        for condition in by_defense:
+            problems.append(f"{run_name}: rows for unexpected defense {condition}")
+        rows.extend(found)
+    if problems:
+        raise ValueError("incomplete grid, not aggregating:\n  " + "\n  ".join(problems))
+    expected = expected_rows(configs, len(example_ids))
+    if len(rows) != expected:
+        raise ValueError(f"expected {expected} rows, found {len(rows)}")
+    return rows
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
@@ -167,8 +220,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         for run_name, cfg in configs:
             print(
                 f"{run_name}: attack={cfg['attack']['name']} eps={cfg['attack']['eps']} "
-                f"adaptive={cfg['adaptive']} defenses={len(cfg['defenses'])}"
+                f"steps={cfg['attack']['steps']} adaptive={cfg['adaptive']} "
+                f"defenses={len(cfg['defenses'])}"
             )
+        per_example = expected_rows(configs, 1)
+        try:
+            n = len(load_subset_manifest(grid["subset"], split="eval"))
+            print(f"Expected rows: {per_example} per example x {n} examples = {per_example * n}")
+        except (OSError, ValueError):
+            print(f"Expected rows: {per_example} per example (subset manifest not readable)")
         return 0
 
     configs = expand_grid_configs(grid, provenance=pinned_provenance(grid))
@@ -179,8 +239,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         written = run(cfg, backend, run_dir, warmup=args.warmup)
         print(f"[{run_name}] wrote {written} rows to {run_dir / 'results.jsonl'}")
 
-    jsonl_files = discover_jsonl_files([out_root])
-    rows = load_results(jsonl_files)
+    example_ids = {e["example_id"] for e in backend.examples(configs[0][1])}
+    rows = collect_rows(configs, out_root, example_ids)
     summaries = aggregate_rows(rows)
     summary_path = out_root / "summary.csv"
     write_summary_csv(summaries, summary_path)

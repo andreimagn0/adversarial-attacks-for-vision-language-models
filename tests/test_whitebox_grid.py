@@ -54,6 +54,14 @@ class WhiteboxGridTests(unittest.TestCase):
         })
         for name in adaptive:
             self.assertEqual(by_name[name]["attack"]["steps"], 10)
+        for name in adaptive:
+            attack = by_name[name]["attack"]
+            self.assertEqual((attack["name"], attack["eps"]), ("pgd", 8 / 255))
+        self.assertEqual(
+            [by_name[f"{a}_eps{e}_std"]["attack"]["eps"] for a in ("fgsm", "bim", "pgd")
+             for e in (2, 4, 8)],
+            [e / 255 for _ in range(3) for e in (2, 4, 8)],
+        )
         # BIM follows the #16 Kurakin schedule; PGD is PGD-10.
         self.assertEqual(
             [by_name[f"bim_eps{e}_std"]["attack"]["steps"] for e in (2, 4, 8)], [2, 5, 10]
@@ -61,6 +69,17 @@ class WhiteboxGridTests(unittest.TestCase):
         self.assertEqual(
             [by_name[f"pgd_eps{e}_std"]["attack"]["steps"] for e in (2, 4, 8)], [10, 10, 10]
         )
+
+    def test_eot_samples_go_to_the_eot_family_only(self):
+        repo_root = Path(__file__).resolve().parent.parent
+        grid = yaml.safe_load((repo_root / "configs" / "whitebox_grid.yaml").read_text())
+        grid["adaptive_attack"]["params"]["eot_samples"] = 3
+        by_name = dict(expand_grid_configs(grid))
+        self.assertEqual(by_name["pgd_eps8_adaptive_eot"]["attack"]["params"]["eot_samples"], 3)
+        self.assertNotIn("eot_samples", by_name["pgd_eps8_adaptive_bpda"]["attack"]["params"])
+        grid["adaptive_attack"]["params"]["restarts"] = 2
+        with self.assertRaisesRegex(ValueError, "restarts"):
+            expand_grid_configs(grid)
 
     def test_whitebox_backend_runs_clean_through_runner(self):
         q_payload = {
@@ -102,6 +121,15 @@ class WhiteboxGridTests(unittest.TestCase):
             written = run(cfg, backend, tmp / "out", warmup=0)
             self.assertEqual(written, 2)
             self.assertTrue((tmp / "out" / "results.jsonl").exists())
+
+            # A targeted config carries its target to every example, and scoring
+            # reports whether the prediction hit it.
+            targeted = {**cfg, "attack": {"name": "pgd", "eps": 8 / 255, "steps": 10,
+                                          "params": {"target": "banana"}}}
+            records = backend.examples(targeted)
+            self.assertEqual({r["target"] for r in records}, {"banana"})
+            self.assertEqual(backend.score("Banana.", records[0])[1], True)
+            self.assertIsNone(backend.score("banana", backend.examples(cfg)[0])[1])
 
     def test_adaptive_bpda_label_comes_from_the_defended_clean_image(self):
         from unittest import mock
@@ -150,8 +178,8 @@ def _fake_loss(_model, _processor, x, _q, _a, _mode, *, defense=None):
 class WhiteboxCraftTests(unittest.TestCase):
     EXAMPLE = {"example_id": "100", "question": "What animal?", "answers": ["cat"] * 10}
 
-    def craft_with(self, defense_cfg, seed=7):
-        """Craft PGD-2 at 8/255; return the attack the backend built."""
+    def craft_with(self, defense_cfg, seed=7, attack="pgd", eps=8 / 255, steps=2, params=None):
+        """Craft with the backend; return the attack it built (checked for eps/steps)."""
         from unittest import mock
 
         from src.attacks.attack import Attack
@@ -163,13 +191,48 @@ class WhiteboxCraftTests(unittest.TestCase):
             built.append(atk)
             return original_run(atk, *args, **kwargs)
 
-        cfg = {"name": "pgd", "eps": 8 / 255, "steps": 2, "params": {"target": None}}
+        cfg = {"name": attack, "eps": eps, "steps": steps,
+               "params": {"target": None} if params is None else params}
         backend = _bare_backend(torch.full((1, 3, 336, 336), 0.5))
         with mock.patch.object(Attack, "label", spy_label), \
                 mock.patch("src.attacks.attack.untargeted_label", return_value="cat"), \
                 mock.patch("src.attacks.attack.loss_fn", side_effect=_fake_loss):
             backend.craft(self.EXAMPLE, cfg, defense_cfg, seed)
-        return built[0]
+        atk = built[0]
+        self.assertEqual((atk.eps, atk.steps), (eps, steps))
+        return atk
+
+    def test_eps_and_steps_reach_every_attack(self):
+        self.craft_with(None, attack="fgsm", eps=2 / 255, steps=1)
+        self.craft_with(None, attack="bim", eps=4 / 255, steps=3)  # not the Kurakin 5
+        self.craft_with(None, attack="pgd", eps=4 / 255, steps=3)
+        self.craft_with({"name": "jpeg", "params": {"quality": 75}}, eps=8 / 255, steps=3)
+        self.craft_with({"name": "gaussian_blur", "params": {"sigma": 1.0}}, steps=4)
+
+    def test_targeted_config_attacks_toward_the_target(self):
+        from unittest import mock
+
+        from src.attacks import PGD
+
+        backend = _bare_backend(torch.full((1, 3, 336, 336), 0.5))
+        cfg = {"name": "pgd", "eps": 8 / 255, "steps": 2, "params": {"target": "banana"}}
+        with mock.patch.object(PGD, "run", autospec=True, return_value="adv") as run:
+            self.assertEqual(backend.craft(self.EXAMPLE, cfg, None, 7), "adv")
+        atk, _x, _question, label = run.call_args.args
+        self.assertEqual((atk.mode, label), ("targeted", "banana"))
+
+    def test_config_that_would_be_logged_but_ignored_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "one step"):
+            self.craft_with(None, attack="fgsm", steps=3)
+        with self.assertRaisesRegex(ValueError, "eot_samples"):
+            self.craft_with({"name": "jpeg", "params": {"quality": 75}},
+                            params={"target": None, "eot_samples": 3})
+        atk = self.craft_with(
+            {"name": "random_resize_pad",
+             "params": {"scale_min": 0.9, "scale_max": 1.1, "target_size": 336}},
+            params={"target": None, "eot_samples": 3},
+        )
+        self.assertEqual(atk.config()["params"]["eot_samples"], 3)
 
     def test_standard_pgd_uses_the_runner_seed(self):
         from src.attacks import PGD
@@ -240,29 +303,128 @@ class WhiteboxCraftTests(unittest.TestCase):
             backend.save_png(over, bad)
             with self.assertRaises(ValueError):
                 backend.validate_png(bad, self.EXAMPLE, cfg["attack"])
+            # Exactly at the budget passes; one 8-bit level over fails.
+            for levels, ok in ((8, True), (9, False)):
+                path = tmp / f"edge{levels}.png"
+                x = torch.full((1, 3, 336, 336), gray)
+                x[..., 0, 0] = gray + levels / 255
+                backend.save_png(x, path)
+                with self.subTest(levels=levels):
+                    if ok:
+                        backend.validate_png(path, self.EXAMPLE, cfg["attack"])
+                    else:
+                        with self.assertRaises(ValueError):
+                            backend.validate_png(path, self.EXAMPLE, cfg["attack"])
+
+
+class _RecordingVLM(_FakeVLM):
+    def __init__(self):
+        self.seen = []
+
+    def answer(self, image, question):
+        self.seen.append(image)
+        return "cat"
+
+
+class WhiteboxPredictTests(unittest.TestCase):
+    EXAMPLE = {"example_id": "100", "question": "What animal?", "answers": ["cat"] * 10}
+
+    def test_predict_scores_the_given_image_under_the_seeded_defense(self):
+        from src.defenses import JPEGDefense, RandomResizePadDefense
+
+        clean = torch.full((1, 3, 336, 336), 128 / 255)
+        g = torch.Generator().manual_seed(0)
+        adv = (torch.randint(0, 256, (1, 3, 336, 336), generator=g) / 255).float()
+        backend = _bare_backend(clean)
+        backend._vlm = vlm = _RecordingVLM()
+        rrp = {"name": "random_resize_pad",
+               "params": {"scale_min": 0.9, "scale_max": 1.1, "target_size": 336}}
+
+        backend.predict(adv, self.EXAMPLE, {"name": "none", "params": {}}, 5)
+        backend.predict(None, self.EXAMPLE, {"name": "none", "params": {}}, 5)
+        backend.predict(adv, self.EXAMPLE, {"name": "jpeg", "params": {"quality": 50}}, 5)
+        backend.predict(adv, self.EXAMPLE, rrp, 123)
+
+        torch.testing.assert_close(vlm.seen[0], adv, rtol=0, atol=0)
+        torch.testing.assert_close(vlm.seen[1], clean, rtol=0, atol=0)  # clean run
+        torch.testing.assert_close(vlm.seen[2], JPEGDefense(50).defend(adv), rtol=0, atol=0)
+        expected = RandomResizePadDefense((0.9, 1.1), target_size=336, seed=123).defend(adv)
+        torch.testing.assert_close(vlm.seen[3], expected, rtol=0, atol=0)
+        other_seed = RandomResizePadDefense((0.9, 1.1), target_size=336, seed=0).defend(adv)
+        self.assertFalse(torch.equal(vlm.seen[3], other_seed))  # the seed matters
 
 
 class RunGridMainTests(unittest.TestCase):
-    def test_main_runs_every_config_with_pinned_provenance_and_writes_summary(self):
+    IDS = ("100", "101")
+
+    def write_rows(self, run_dir, cfg, ids=IDS):
+        from src.eval import ResultRow, append_result
+
+        for eid in ids:
+            for defense in cfg["defenses"]:
+                append_result(Path(run_dir) / "results.jsonl", ResultRow(
+                    example_id=eid, model=cfg["model"], vision_encoder=cfg["vision_encoder"],
+                    attack=cfg["attack"]["name"], eps=cfg["attack"]["eps"],
+                    steps=cfg["attack"]["steps"], defense=defense["name"],
+                    defense_params=defense["params"], adaptive=cfg["adaptive"],
+                    prediction="cat", vqa_acc=1.0, target_hit=None, latency_ms=1.0,
+                    seed=cfg["seed"],
+                ))
+
+    def run_main(self, tmpdir, fake_run):
         from unittest import mock
 
         import scripts.run_whitebox_grid as script
+
+        backend = mock.Mock()
+        backend.examples.return_value = [{"example_id": i} for i in self.IDS]
+        with mock.patch.object(script, "pinned_provenance", return_value="pinned"), \
+                mock.patch.object(script, "create_backend", return_value=backend), \
+                mock.patch.object(script, "run", side_effect=fake_run), \
+                mock.patch("sys.stdout"):
+            return script.main(["--output-dir", tmpdir])
+
+    def test_main_aggregates_only_complete_expanded_configs(self):
+        import csv
 
         seen = []
 
         def fake_run(cfg, backend, run_dir, warmup):
             seen.append((Path(run_dir).name, cfg["provenance"]))
+            Path(run_dir).mkdir(parents=True, exist_ok=True)
+            self.write_rows(run_dir, cfg)
             return 0
 
-        with tempfile.TemporaryDirectory() as tmpdir, \
-                mock.patch.object(script, "pinned_provenance", return_value="pinned"), \
-                mock.patch.object(script, "create_backend", return_value=object()), \
-                mock.patch.object(script, "run", side_effect=fake_run), \
-                mock.patch("sys.stdout"):
-            self.assertEqual(script.main(["--output-dir", tmpdir]), 0)
-            self.assertTrue((Path(tmpdir) / "summary.csv").exists())
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # A stale run directory from another grid must not be aggregated.
+            stale = {"model": "qwen2.5-vl-3b", "vision_encoder": "qwen2.5-vl", "seed": 42,
+                     "adaptive": False,
+                     "attack": {"name": "pgd", "eps": 16 / 255, "steps": 50, "params": {}},
+                     "defenses": [{"name": "none", "params": {}}]}
+            (Path(tmpdir) / "old_pgd_eps16").mkdir()
+            self.write_rows(Path(tmpdir) / "old_pgd_eps16", stale)
+
+            self.assertEqual(self.run_main(tmpdir, fake_run), 0)
+            with (Path(tmpdir) / "summary.csv").open() as handle:
+                summary = list(csv.DictReader(handle))
         self.assertEqual(len(seen), 13)
         self.assertEqual({provenance for _, provenance in seen}, {"pinned"})
+        self.assertEqual(len(summary), 120)  # one per (config, defense)
+        self.assertNotIn("50", {row["steps"] for row in summary})
+        self.assertEqual({row["n_examples"] for row in summary}, {"2"})
+
+    def test_main_refuses_to_aggregate_a_grid_with_missing_rows(self):
+        def fake_run(cfg, backend, run_dir, warmup):
+            Path(run_dir).mkdir(parents=True, exist_ok=True)
+            # One config is missing example 101.
+            ids = ("100",) if Path(run_dir).name == "bim_eps4_std" else self.IDS
+            self.write_rows(run_dir, cfg, ids)
+            return 0
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaisesRegex(ValueError, "bim_eps4_std.*1 missing"):
+                self.run_main(tmpdir, fake_run)
+            self.assertFalse((Path(tmpdir) / "summary.csv").exists())
 
     def test_provenance_pins_commits_and_source_hashes(self):
         from unittest import mock
