@@ -1,108 +1,161 @@
 # Resumable experiment runner
 
-This implements the orchestration part of #24. It does not finish #24's real
-experiment grid or provide a course model adapter. Current main provides #10's
-schema and #12's canonical image/PNG helpers. Course runs still need the adapter,
-grid integration, and #18's measured timings before closing #24.
+The durable orchestration is implemented in `src.eval.runner`. The real course
+adapter is now `src.eval.course_backend:create`, with portable configuration
+preparation in `scripts/prepare_course_run.py`. This adapter supports clean
+inference on Qwen2.5-VL-3B and LLaVA-1.5-7B, and nonadaptive untargeted FGSM,
+BIM and PGD on bf16 Qwen. It applies the implemented JPEG, Gaussian blur,
+bit-depth, and seeded random resize/pad defenses during inference.
 
-The entry point is:
+Adaptive BPDA/EOT remains a separate integration owned by #27/#28. This adapter
+rejects `adaptive: true` rather than silently running a standard attack. It does
+not complete #29/#30's full research grids. Real-model validation, measured run
+allocation and committed artifacts remain required evidence for #24.
 
-```bash
-mkdir -p results
-nohup python scripts/run_experiment.py --config configs/runner.example.yaml --output-dir results/qwen-pgd8 > results/qwen-pgd8.log 2>&1 &
-```
+## Prepare a real course run
 
-The example deliberately names an unimplemented `course_backend:create` factory.
-Replace it with a trusted Python adapter implementing `src.eval.runner.Backend`.
-The factory receives the config and loads exactly one model. Use one config per
-MIG slice/process; slices cannot be pooled. Assign `CUDA_VISIBLE_DEVICES` outside
-the runner. Importing a backend executes Python code, so only use trusted local
-modules. Install the declared PyYAML dependency to read YAML.
-
-The adapter supplies examples, attacks, image I/O, inference and the agreed VQA
-metric. `examples` returns a nonempty list with string `example_id` (question ID)
-and `fingerprint` hashing canonical image bytes, question, all human answers and
-split. Include adapter commit, model revision and preprocessing version in config
-`provenance`. The runner binds every output directory to its runner format version,
-warm-up count, canonical JSON config and ordered example fingerprints. A config
-edit such as changing `75` to `75.0` changes cache identity and requires a new
-directory, as do changes to targets, seeds, source data or preprocessing.
-Plan the defense grid before crafting images. Adding a defense creates a new run
-and regenerates its images. The backend receives the full config, so reuse
-between runs requires a separate adapter contract for what changes pixels.
-
-`craft(example, attack, defense, seed)` returns canonical pixels. For a clean
-condition (`attack.name: none`), it returns the unchanged canonical clean image;
-eps/steps must be zero and adaptive must be false. For a nonadaptive attack,
-`defense` is `None`; a saved PNG is reused for every defense. For an adaptive
-attack, the defense config is passed and each defense gets its own artifact.
-An adapter can wrap #22's `TargetedEnsembleAttack.run(x)` once the surrogate
-loaders exist. Attack params, including targets and surrogate names, belong in
-the config and therefore in run identity.
-
-`save_png` must write the supplied path. `validate_png` must decode the actual PNG,
-check RGB dimensions/range, canonical clean identity, and L-infinity budget
-against the clean example. It is called before publishing an artifact and on
-every cache reuse. Hash sidecars detect any later changed PNG bytes. A missing
-sidecar means an interrupted creation; that artifact is regenerated. PNGs are
-loaded back before inference, so evaluation uses saved pixels.
-
-`predict` applies the configured defense then generates the answer. `score` is
-outside the timed region and returns `(vqa_acc, target_hit)` using #9/#10's agreed
-definitions. `synchronize` must wait for the selected accelerator (CPU can no-op).
-Timing warms each condition, synchronizes before/after predict, and reports
-defense-plus-inference milliseconds. Seeds are derived from run seed and example
-ID, independent of resume; adapters must isolate all RNGs for both craft and
-predict. Warmups must not alter subsequent results. Output rows log the run seed
-and use #10's 14 required fields. For targeted runs, set `attack.params.target`
-to the target answer. The runner records it in `target` so aggregation can
-exclude examples whose clean answer already matches. When resuming older
-targeted runs, the runner fills missing targets from the verified manifest.
-Clean runs use `attack: none`. The baseline defense uses `defense: none` and
-empty params. This matches #23's paired cost analysis.
-
-Every completed row is flushed and fsynced. Resume skips completed
-`(example_id, defense name, defense params)` pairs. Only LF ends a row. An unterminated last JSONL
-append with invalid JSON (including interrupted UTF-8) is truncated before resume;
-valid final JSON without a
-newline requires inspection and is never silently discarded. Malformed complete rows,
-including boolean aliases for numeric fields or target-success scores in clean runs,
-duplicate rows, changed run identity and corrupted PNGs raise errors. One writer
-per output directory is enforced with an OS lock. For course runs, use
-`results/<run-name>` under a checkout on a persistent filesystem confirmed to
-support `flock` and atomic replacement. The course adapter setup must confirm
-that path survives a GPU session restart. If the session only offers ephemeral
-local storage, stop or checkpoint the writer before copying the complete run
-directory to persistent storage, then restore it to local storage before resume.
-Use mounted Google Drive for those backups and use one directory per job.
-
-`estimate_hours` accepts measured seconds per forward/backward sample, examples,
-defenses, steps, EOT samples and inference seconds. It counts nonadaptive attack
-generation once per example, adaptive generation once per defense, and inference
-for every defense. It excludes startup, warmup and disk I/O. No default measurement
-is supplied: obtain #18 timings, calculate each config, sum them, add overhead and
-trim the grid if it exceeds the available GPU time before December 6. Record the
-chosen split between available member sessions when that allocation is known.
-
-Run focused CPU tests with:
+Run preparation from the checkout root. Supply the split, sample count, model,
+attack, epsilon and step count explicitly. Epsilon and optional alpha are in
+integer-pixel levels (`8` means `8/255`), while the generated YAML stores `[0,1]`
+units. The allowed epsilon levels are 0, 2, 4 and 8. Use `--attack none --eps 0
+--steps 0` for a clean comparator and one step for FGSM. PGD's default alpha is
+`2.5*eps/steps`; BIM's default alpha is `1/255`. A nondefault iterative alpha
+gets the existing attack class's distinct condition name.
 
 ```bash
-python -m unittest tests.test_runner -v
+python -m scripts.prepare_course_run \
+  --model qwen2.5-vl-3b --split dev --n 2 \
+  --attack pgd --eps 8 --steps 20 \
+  --selected-settings configs/selected_defense_settings_2026-12-09.json \
+  --output configs/course-pgd8-smoke.yaml --download-images
+
+python scripts/run_experiment.py \
+  --config configs/course-pgd8-smoke.yaml \
+  --output-dir artifacts/issue24/course-pgd8-smoke/run --warmup 1
 ```
 
-These tests use an explicit deterministic backend to check orchestration and
-restart behavior. They establish no real-model ASR, accuracy or latency claims.
+The dated selection path above is the frozen #23 measurement artifact, not an
+unmeasured recommendation. Preparation also accepts its exported flat list of
+`defense`/`defense_params` settings. It filters a grouped selection manifest by
+model and encoder, rejects duplicates, and includes an undefended comparator.
+Without `--selected-settings`, the run contains only the undefended condition.
+Select defense strengths on development data and freeze them before preparing
+an evaluation run. The same prepared examples and model settings must back the
+clean and attacked comparisons.
 
-The optional mutation script runs outside normal test discovery:
+Preparation writes the YAML and a selected `subset.json` under
+`artifacts/issue24/<config-stem>/`. `--artifact-dir` chooses another
+checkout-relative location. The generated config uses relative paths so moving
+the whole checkout does not change its identity. Image bytes, question text,
+human answers, split and canonical pixels still bind each example to its data.
+The original subset manifest hash is retained in the selected manifest.
+
+An existing prepared YAML or selected manifest cannot be silently overwritten
+with different content. Use a new config/artifact name for changed settings.
+The older `configs/runner.example.yaml` is a schema/planning example with an
+unimplemented factory name; prepare an executable config with the command above.
+
+## Checkpoints and provenance
+
+Preparation resolves the model and processor to immutable Hugging Face commits,
+records both in configuration provenance and passes those exact pins to the
+loaders. `--revision` and `--processor-revision` permit explicit pins. The model
+and processor default to the same immutable model snapshot. Executed source
+hashes cover model, attack, defense, dataset, metric, backend and shared runner
+modules, plus the preparation and runner entry points. A working-tree code edit
+is therefore detected even without a Git commit.
+
+At startup the backend checks source hashes, the selected manifest hash, frozen
+selection hash and original image hashes. The runner then binds the ordered
+example fingerprints, warmup count and entire config to `run.json`. A change in
+checkpoint, question set, image bytes, attack parameters or code requires a new
+run directory. Metadata such as a new documentation commit does not by itself
+change executed-source hashes.
+
+Model loading is lazy. An unfinished clean run loads during the pre-timer
+`synchronize` call, including at `--warmup 0`. A white-box attack loads before
+crafting. Completed resumes skip all inference and do not load model weights.
+One model must run per process: both VLMs cannot reside together on a 10 GB MIG
+slice. Keep processes on separate slices or run them sequentially.
+
+## Saved pixels and durable resume
+
+The runner owns `run/results.jsonl`, `run/run.json` and `run/images/`. It creates
+one adversarial PNG per example for a standard attack and reuses that exact PNG
+across all selected defense conditions. Cache keys include the run identity and
+example. The backend checks the unquantized attack's finite-pixel and budget
+contract, rounds inside the integer pixel budget, saves RGB PNG and evaluates
+only the reloaded PNG. Cache validation checks 336x336 RGB shape and the budget
+against the original canonical image. Clean PNGs must exactly match the source's
+canonical pixels. Hash sidecars detect subsequent cached-image byte changes.
+
+`predict` applies the selected real defense, then the common model wrapper.
+Stochastic transforms use a fresh generator seeded from the runner's
+`SHA256(run seed, example ID)` seed for each call. Warmups and intervening calls
+therefore cannot shift the measured transform draw. The seed describes one
+fixed transform per example; this protocol does not claim an average over many
+random transformations. The model uses the project's fixed greedy decoding.
+
+The shared runner flushes and fsyncs every completed row and skips completed
+`(example ID, defense, parameters)` pairs. A complete rerun prints zero new rows.
+Only an interrupted, unterminated final JSON append is recoverable automatically;
+malformed complete rows, duplicate rows, changed identities and invalid cached
+PNGs fail. One writer per output directory is enforced by `flock`.
+
+Run on confirmed persistent course storage. A filesystem copy is a backup, not a
+live second writer. If storage is ephemeral, stop or checkpoint the process,
+copy the complete run directory to persistent storage, and restore it intact
+before resuming. Do not combine the development clean rows with the committed
+200-example evaluation baseline by scanning all unrelated result directories.
+Aggregate only the explicitly paired run outputs.
+
+## Timing and runtime allocation
+
+Inference latency includes defense execution, device transfers in that path and
+answer generation, with accelerator synchronization around each measurement.
+Loading, canonical image preparation, PNG encoding and scoring are outside the
+inference timer. The runner performs the configured untimed warmups per defense
+condition. This one-call-per-row protocol is distinct from #23's median of five
+calls; compare clean/attacked runner rows under the same timing protocol.
+
+The course backend appends real generation events to
+`artifacts/issue24/<config-stem>/generation_timings.jsonl`. Every event records
+its config hash, example, derived seed, clean-label prediction, label time,
+gradient-attack time, total generation time, gradient evaluation count, peak CUDA
+allocated memory and saved-pixel hash. Model loading and PNG writing are excluded
+from these event durations. A recrafted image can add another event; retain the
+log and inspect event identities before calculating a unique-example summary.
+Clean-only runs do not fabricate attack timing events.
+
+For a measured runtime plan, use the smoke run's actual generation seconds and
+inference latencies, report the sample count and include startup/warmup/I/O
+allowance. The shared `estimate_hours` helper takes measured per-gradient-sample
+seconds, example count, defense count, attack steps and EOT samples. Standard
+attacks pay generation once per example, then inference for every defense.
+Adaptive experiments pay regeneration per defense and need their own measured
+step/EOT timings. Never substitute a standard PGD timing for an unmeasured EOT
+cost. Record the chosen configs and which available GPU slice/member runs each;
+trim the grid to the remaining deadline. A prepared YAML is not a completed run.
+
+## Validation
+
+```bash
+python -m unittest tests.test_course_backend tests.test_runner -v
+```
+
+CPU fixtures exercise the real config preparation and PNG/runner path with tiny
+stand-in models, strict data/checkpoint identities, real defense constructors,
+seeded transforms, nonadaptive image reuse and model-free resume. They establish
+no VQA effectiveness or real-model timing claims. Required GPU evidence is a
+real course-model run, budget-checked saved PNGs, durable output, and a repeated
+invocation writing zero new rows. Keep those artifacts separately from fixtures.
+
+The optional developer mutation command remains:
 
 ```bash
 python scripts/check_runner_mutations.py --output /tmp/runner-mutations.json
 ```
 
-The script first requires passing runner tests, then tests 36 explicit source
-mutations in separate temporary copies. They cover resume identity, partial
-appends, saved-image validation/reuse, synchronization, seeds, per-row durability,
-schema checks and runtime multipliers. Its report records the source hash and
-separates killed, survived, invalid and timed-out mutations. This is a targeted
-corpus, not a whole-project mutation score. Update affected source matches when
-refactoring the runner.
+It challenges the shared orchestration implementation with explicit source
+mutations after a passing baseline. Its scoped mutation score does not replace
+real model/GPU experiments.
