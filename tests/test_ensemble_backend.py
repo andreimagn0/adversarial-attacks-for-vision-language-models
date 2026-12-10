@@ -7,12 +7,17 @@ import unittest
 
 import torch
 
+from unittest.mock import patch
+
+from src.eval import ensemble_backend
 from src.eval.ensemble_backend import EnsembleBackend, file_hash, validate_pixels
 from src.eval.runner import _atomic_json, run
 from src.models.preprocess import save_adv_png
 
 
 class FakeWrapper:
+    model_id = "fake/vlm"
+
     def __init__(self):
         self.calls = 0
 
@@ -90,6 +95,21 @@ class EnsembleBackendTests(unittest.TestCase):
         self.manifest.write_text(self.manifest.read_text() + "\n")
         with self.assertRaises(ValueError):
             EnsembleBackend(self.config)
+
+    def test_loaded_model_must_match_identity_revision(self):
+        config = copy.deepcopy(self.config)
+        config["provenance"] = json.dumps({"model_revision": "abc"})
+        with patch.object(ensemble_backend, "cached_revision", return_value="def"):
+            with self.assertRaisesRegex(ValueError, "revision def"):
+                EnsembleBackend(config, wrapper=FakeWrapper()).load()
+        with patch.object(ensemble_backend, "cached_revision", return_value="abc"):
+            self.assertIsInstance(EnsembleBackend(config, wrapper=FakeWrapper()).load(), FakeWrapper)
+
+    def test_factory_loads_model_before_runner_timing(self):
+        with patch("src.models.load_model", return_value=FakeWrapper()) as load:
+            backend = ensemble_backend.create(self.config)
+        load.assert_called_once()
+        self.assertIsNotNone(backend.wrapper)
 
 
 if __name__ == "__main__":

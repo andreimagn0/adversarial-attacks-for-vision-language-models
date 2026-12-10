@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import asdict
+import hashlib
 import importlib.metadata
 import json
 from pathlib import Path
@@ -19,7 +20,8 @@ from PIL import Image
 from src.attacks.surrogates import REGISTRY, load_surrogate
 from src.attacks.targeted_ensemble import TargetedEnsembleAttack, image_targets, save_adversarial_png
 from src.eval.dataset import download_subset_images, load_subset_manifest
-from src.eval.ensemble_backend import EnsembleBackend, file_hash, validate_pixels
+from src.eval.ensemble_backend import (EnsembleBackend, cached_revision, file_hash,
+                                       model_id_for, validate_pixels)
 from src.eval.runner import _atomic_json, canonical, digest, run
 from src.eval.vqa_metric import normalize_answer
 from src.models.preprocess import load_png, save_adv_png
@@ -27,15 +29,35 @@ from src.models.base import prepare_image
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Project modules each stage executes. Unrelated modules stay out so that other
+# PRs touching them do not invalidate a resumable run after a rebase.
+SOURCES = {
+    "generation": ("scripts/run_targeted_ensemble.py", "src/attacks/targeted_ensemble.py",
+                   "src/attacks/surrogates.py", "src/models/base.py", "src/models/preprocess.py",
+                   "src/eval/dataset.py", "src/eval/vqa_metric.py", "src/eval/ensemble_backend.py"),
+    "evaluation": ("scripts/run_targeted_ensemble.py", "src/eval/ensemble_backend.py",
+                   "src/eval/runner.py", "src/eval/logging.py", "src/eval/vqa_metric.py",
+                   "src/models/__init__.py", "src/models/base.py", "src/models/preprocess.py"),
+}
+MODEL_SOURCES = {"qwen2.5-vl-3b": "src/models/qwen.py", "llava-1.5-7b-4bit": "src/models/llava.py"}
 
-def source_hashes(stage):
+
+def source_hashes(stage, model=None):
     """Hash executed project modules; commits and installed versions are metadata."""
-    paths = {"scripts/run_targeted_ensemble.py"}
-    if stage == "generation":
-        paths.update({"src/attacks/targeted_ensemble.py", "src/attacks/surrogates.py"})
-    paths.update(str(p.relative_to(ROOT)) for folder in ("src/models", "src/eval")
-                 for p in (ROOT / folder).glob("*.py"))
+    paths = set(SOURCES[stage])
+    if model is not None:
+        paths.add(MODEL_SOURCES[model])
     return {name: file_hash(ROOT / name) for name in sorted(paths)}
+
+
+def weights_sha256(module):
+    """Fingerprint loaded weights, so a changed checkpoint cannot reuse PNGs."""
+    h = hashlib.sha256()
+    for name, tensor in sorted(module.state_dict().items()):
+        tensor = tensor.detach().cpu().contiguous()
+        h.update(f"{name}|{tensor.dtype}|{tuple(tensor.shape)}".encode())
+        h.update(tensor.reshape(-1).view(torch.uint8).numpy().tobytes())
+    return h.hexdigest()
 
 
 def output_directory(path):
@@ -108,6 +130,18 @@ def generate(args):
     if len(selected) != args.n:
         raise ValueError("not enough eligible examples")
     args.output.mkdir(parents=True, exist_ok=True)
+    torch.manual_seed(args.seed)
+    torch.set_num_threads(args.threads)
+    device = "cuda:0" if torch.cuda.is_available() else "cpu"
+    # Load surrogates before the identity check: a changed checkpoint (the
+    # registry pins no revisions) must not reuse PNGs made with older weights.
+    encoders, checkpoints = {}, {}
+    for name in args.surrogates:
+        spec = REGISTRY[name]
+        surrogate = load_surrogate(name, device=device)
+        encoders[name] = surrogate.embed
+        checkpoints[name] = {**asdict(spec), "weights_sha256": weights_sha256(surrogate.model),
+            "hf_revision": cached_revision(spec.source) if spec.backend == "hf" else None}
     # Bind resume to actual source bytes and implementation, not just IDs. An
     # edited source JPEG must never inherit diagnostics from a previous image.
     target_path = source_image(target, args.images_dir)
@@ -115,8 +149,8 @@ def generate(args):
     identity = {"manifest_sha256": file_hash(args.manifest), "split": args.split,
                 "question_ids": [e.question_id for e in selected],
                 "target_question_id": target.question_id, "target_answer": args.target_answer,
-                "surrogates": args.surrogates, "eps_levels": args.eps,
-                "steps": args.steps, "seed": args.seed,
+                "surrogates": args.surrogates, "checkpoints": checkpoints,
+                "eps_levels": args.eps, "steps": args.steps, "seed": args.seed,
                 "step_size_rule": "2.5 * eps / steps", "random_start": False,
                 "target_source_sha256": file_hash(target_path),
                 "image_source_sha256": {str(qid): file_hash(p) for qid, p in image_paths.items()},
@@ -128,17 +162,8 @@ def generate(args):
     metadata_path = args.output / "generation_metadata.json"
     if not metadata_path.exists():
         _atomic_json(metadata_path, environment())
-    torch.manual_seed(args.seed)
-    torch.set_num_threads(args.threads)
-    device = "cuda:0" if torch.cuda.is_available() else "cpu"
     target_pixels = pixels(target_path).to(device)
     ensure_png(target_pixels, args.output / "target.png")
-    encoders, checkpoints = {}, {}
-    for name in args.surrogates:
-        surrogate = load_surrogate(name, device=device)
-        encoders[name] = surrogate.embed
-        checkpoints[name] = {**asdict(REGISTRY[name]),
-            "resolved_revision": getattr(getattr(surrogate.model, "config", None), "_commit_hash", None)}
     targets = image_targets(encoders, target_pixels)
     records = []
     for example in selected:
@@ -182,13 +207,13 @@ def generate(args):
             record["attacks"][str(level)] = {"png": path.name, **detail}
             print(json.dumps({"id": example.question_id, "eps": level, **detail}), flush=True)
         records.append(record)
-    _atomic_json(args.output / "manifest.json", {"identity": identity, "checkpoints": checkpoints,
+    _atomic_json(args.output / "manifest.json", {"identity": identity,
         "target_png": "target.png", "target_sha256": file_hash(args.output / "target.png"),
         "environment": json.loads(metadata_path.read_text()), "examples": records})
     print(f"Completed {len(records)} examples; manifest: {args.output / 'manifest.json'}", flush=True)
 
 
-def evaluation_config(args):
+def evaluation_config(args, model_revision):
     manifest = json.loads(args.manifest.read_text())
     identity = manifest["identity"]
     if args.eps not in [0, *identity["eps_levels"]]:
@@ -205,18 +230,32 @@ def evaluation_config(args):
               "backend": "src.eval.ensemble_backend:create", "subset": subset,
               "seed": identity["seed"], "adaptive": False, "attack": attack,
               "defenses": [{"name": "none", "params": {}}],
-              "provenance": canonical({"source_sha256": source_hashes("evaluation")})}
+              "provenance": canonical({"model_revision": model_revision,
+                                       "source_sha256": source_hashes("evaluation", args.model)})}
 
 
 def evaluate(args):
     args.output = output_directory(args.output)
-    config = evaluation_config(args)
-    backend = EnsembleBackend(config)
+    # The VLM snapshot revision joins the run identity before any row is
+    # written; the backend checks it again after loading. Resolving it from the
+    # local cache keeps a fully completed resume from loading the model.
+    model_id = model_id_for(args.model)
+    revision, wrapper = cached_revision(model_id), None
+    if revision is None:
+        from src.models import load_model
+        device = "cuda:0" if torch.cuda.is_available() else "cpu"
+        seed = json.loads(args.manifest.read_text())["identity"]["seed"]
+        wrapper = load_model(args.model, device=device, seed=seed)
+        revision = cached_revision(model_id)
+        if revision is None:
+            raise ValueError(f"cannot resolve the cached revision of {model_id}")
+    config = evaluation_config(args, revision)
+    backend = EnsembleBackend(config, wrapper=wrapper)
     count = run(config, backend, args.output, warmup=1)
-    if backend.wrapper is not None:
-        _atomic_json(args.output / "model.json", {"model": args.model,
-            "model_id": backend.wrapper.model_id, "resolved_revision": getattr(
-                backend.wrapper.model.config, "_commit_hash", None), "environment": environment()})
+    metadata = args.output / "model.json"
+    if not metadata.exists():
+        _atomic_json(metadata, {"model": args.model, "model_id": model_id,
+                                "hf_revision": revision, "environment": environment()})
     print(f"Wrote {count} new rows", flush=True)
 
 

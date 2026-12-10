@@ -16,9 +16,33 @@ from src.eval.runner import digest
 from src.eval.vqa_metric import normalize_answer, vqa_accuracy
 from src.models.preprocess import load_png, save_adv_png
 
+ROOT = Path(__file__).resolve().parents[2]
+
 
 def file_hash(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def model_id_for(name):
+    """Hugging Face repo of a wrapper, without loading its weights."""
+    from src.models import LlavaVL, QwenVL
+    return {cls.name: cls.model_id for cls in (QwenVL, LlavaVL)}[name]
+
+
+def cached_revision(repo_id):
+    """Snapshot commit that an unpinned from_pretrained would load from the cache."""
+    from huggingface_hub import try_to_load_from_cache
+    path = try_to_load_from_cache(repo_id, "config.json")
+    return Path(path).parent.name if isinstance(path, str) else None
+
+
+def expected_revision(config):
+    """Model revision recorded in the config provenance, if any."""
+    try:
+        provenance = json.loads(config.get("provenance", ""))
+    except (TypeError, ValueError):
+        return None
+    return provenance.get("model_revision") if isinstance(provenance, dict) else None
 
 
 def validate_pixels(image, clean, eps):
@@ -38,10 +62,11 @@ class EnsembleBackend:
         self.config = config
         self.manifest_path = Path(config["subset"])
         if not self.manifest_path.is_absolute():
-            self.manifest_path = Path(__file__).resolve().parents[2] / self.manifest_path
+            self.manifest_path = ROOT / self.manifest_path
         self.manifest = json.loads(self.manifest_path.read_text())
         self.root = self.manifest_path.parent
         self.wrapper = wrapper
+        self._verified = False
         self.device = "cuda:0" if torch.cuda.is_available() else "cpu"
         if config["adaptive"] or config["attack"]["name"] not in ("none", "targeted_ensemble"):
             raise ValueError("this backend supports clean and saved nonadaptive ensemble attacks")
@@ -102,11 +127,24 @@ class EnsembleBackend:
         if self.device.startswith("cuda"):
             torch.cuda.synchronize(self.device)
 
-    def predict(self, image, example, defense, seed):
+    def load(self):
+        """Load the VLM once and check it is the revision the run identity names."""
         if self.wrapper is None:
             from src.models import load_model
             self.wrapper = load_model(self.config["model"], device=self.device,
                                       seed=self.config["seed"])
+        if not self._verified:
+            expected = expected_revision(self.config)
+            if expected is not None:
+                actual = cached_revision(self.wrapper.model_id)
+                if actual != expected:
+                    raise ValueError(f"loaded {self.wrapper.model_id} revision {actual}, "
+                                     f"but the run identity names {expected}")
+            self._verified = True
+        return self.wrapper
+
+    def predict(self, image, example, defense, seed):
+        self.load()
         # Wrapper decoding is greedy; fork RNG keeps warmups/resume isolated.
         devices = [0] if self.device.startswith("cuda") else []
         with torch.random.fork_rng(devices=devices):
@@ -120,4 +158,8 @@ class EnsembleBackend:
 
 
 def create(config):
-    return EnsembleBackend(config)
+    # Load before the runner starts timing: with --warmup 0 a lazy load would
+    # otherwise be counted in the first row's latency.
+    backend = EnsembleBackend(config)
+    backend.load()
+    return backend

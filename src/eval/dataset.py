@@ -178,10 +178,14 @@ def download_subset_images(
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             data = resp.read()
         temporary = dest.with_suffix(".download")
-        temporary.write_bytes(data)
-        with Image.open(temporary) as image:
-            image.verify()
-        temporary.replace(dest)
+        try:
+            temporary.write_bytes(data)
+            with Image.open(temporary) as image:
+                image.verify()
+            temporary.replace(dest)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
         downloaded += 1
     return downloaded, skipped
 
