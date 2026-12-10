@@ -1,0 +1,1 @@
+{"complete":true,"device":"cuda:0","expected":550,"gpu":"NVIDIA A100 80GB PCIe MIG 1g.10gb","new_rows":550,"peak_memory_bytes":7609345024,"rows":550,"wall_seconds_this_invocation":615.2234945297241}
