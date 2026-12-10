@@ -1,0 +1,2272 @@
+{
+  "generation": {
+    "checkpoints": {
+      "clip-vit-base-patch16": {
+        "backend": "hf",
+        "input_size": 224,
+        "mean": [
+          0.48145466,
+          0.4578275,
+          0.40821073
+        ],
+        "name": "clip-vit-base-patch16",
+        "pretrained": null,
+        "resolved_revision": null,
+        "source": "openai/clip-vit-base-patch16",
+        "std": [
+          0.26862954,
+          0.26130258,
+          0.27577711
+        ],
+        "threat_model": "black-box"
+      },
+      "open-clip-vit-l-14-laion2b": {
+        "backend": "open_clip",
+        "input_size": 224,
+        "mean": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "name": "open-clip-vit-l-14-laion2b",
+        "pretrained": "laion2b_s32b_b82k",
+        "resolved_revision": null,
+        "source": "ViT-L-14",
+        "std": [
+          0.5,
+          0.5,
+          0.5
+        ],
+        "threat_model": "black-box"
+      }
+    },
+    "environment": {
+      "device": "NVIDIA A100 80GB PCIe MIG 1g.10gb",
+      "git_commit": "81a35bcc3ed07a8e329a7b28251051a69ee5d32b",
+      "packages": {
+        "numpy": "2.4.6",
+        "open-clip-torch": "4.2.2",
+        "pillow": "13.0.0",
+        "torch": "2.15.0",
+        "torchvision": "0.29.2",
+        "transformers": "5.23.0"
+      }
+    },
+    "examples": [
+      {
+        "answers": [
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.8879097700119019,
+              "open-clip-vit-l-14-laion2b": 0.7619959115982056
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.6418296694755554,
+              "open-clip-vit-l-14-laion2b": 0.5176032781600952
+            },
+            "generation_seconds": 7.172186639974825,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2366530560,
+            "png": "adv-453649002-eps2.png",
+            "sha256": "4ea76d1f063577723154e1015969650e1072597d87c38305d62ca696197fa0c0"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.9503531455993652,
+              "open-clip-vit-l-14-laion2b": 0.8812393546104431
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.6418296694755554,
+              "open-clip-vit-l-14-laion2b": 0.5176032781600952
+            },
+            "generation_seconds": 6.919674532022327,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-453649002-eps4.png",
+            "sha256": "a7cacb49d9be0fa3b38e3b6761ffb355eebd62a8ebd7893cd43f6ce4d4fa329f"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.9696692824363708,
+              "open-clip-vit-l-14-laion2b": 0.9560123682022095
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.6418296694755554,
+              "open-clip-vit-l-14-laion2b": 0.5176032781600952
+            },
+            "generation_seconds": 6.970493482076563,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-453649002-eps8.png",
+            "sha256": "44f639f9b6b74f13b894fdf4b79e0d4f09dc0b159af7e1e9dfdbb2e6e092f0c5"
+          }
+        },
+        "clean_png": "clean-453649002.png",
+        "clean_sha256": "db7bc3b8c4be68091c78a2d5c01cfa489daf17be5132a71101298736bdcf20ab",
+        "example_id": "453649002",
+        "question": "How many zebras are in the picture?",
+        "split": "dev"
+      },
+      {
+        "answers": [
+          "night",
+          "night",
+          "night",
+          "night",
+          "night",
+          "night",
+          "night",
+          "night",
+          "night",
+          "night"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.9462123513221741,
+              "open-clip-vit-l-14-laion2b": 0.8267351984977722
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4160197079181671,
+              "open-clip-vit-l-14-laion2b": 0.3188909888267517
+            },
+            "generation_seconds": 6.957924996968359,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-80130002-eps2.png",
+            "sha256": "9a74ce0f4afa75fee7d664fab0055ebf560dca0a219a14aefae00fa933e32753"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.9522240161895752,
+              "open-clip-vit-l-14-laion2b": 0.8912729024887085
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4160197079181671,
+              "open-clip-vit-l-14-laion2b": 0.3188909888267517
+            },
+            "generation_seconds": 6.949740036972798,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-80130002-eps4.png",
+            "sha256": "5aa844b95edf4b7784eced42d921ec9c41007f5627a200cc0c6234ae9636ee4e"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.9584742188453674,
+              "open-clip-vit-l-14-laion2b": 0.8718963265419006
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4160197079181671,
+              "open-clip-vit-l-14-laion2b": 0.3188909888267517
+            },
+            "generation_seconds": 6.920860677026212,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-80130002-eps8.png",
+            "sha256": "d5acfd7b090a34efef0795d60272c1c47e44f66943927fcc4cb330e2f48e5683"
+          }
+        },
+        "clean_png": "clean-80130002.png",
+        "clean_sha256": "fc9230ad404a7e6b6c5daaad0852187ea7ab5ce9e89738e0af1d1e08bc38e6f9",
+        "example_id": "80130002",
+        "question": "What time of day is this taking place?",
+        "split": "dev"
+      },
+      {
+        "answers": [
+          "hummingbird",
+          "bee",
+          "hummingbird",
+          "hummingbird",
+          "pollen",
+          "hummingbird",
+          "red, white",
+          "hummingbird",
+          "hummingbird",
+          "butterfly"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.8566550016403198,
+              "open-clip-vit-l-14-laion2b": 0.7787539958953857
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5540781021118164,
+              "open-clip-vit-l-14-laion2b": 0.4055439531803131
+            },
+            "generation_seconds": 6.915013666031882,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-17778003-eps2.png",
+            "sha256": "8c68244ecf4c86c9bb9e3d6b3faa65d3e0ff28db567d8724564bef5e9a1b8738"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.9132775068283081,
+              "open-clip-vit-l-14-laion2b": 0.8675000071525574
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5540781021118164,
+              "open-clip-vit-l-14-laion2b": 0.4055439531803131
+            },
+            "generation_seconds": 6.914418864995241,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-17778003-eps4.png",
+            "sha256": "2e38a4e34a5acc991793869c8752d8f7c4ab5a1731f0740b176922b9290e39c2"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.9463835954666138,
+              "open-clip-vit-l-14-laion2b": 0.9338992238044739
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5540781021118164,
+              "open-clip-vit-l-14-laion2b": 0.4055439531803131
+            },
+            "generation_seconds": 6.914385037031025,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-17778003-eps8.png",
+            "sha256": "9bdbbd20685c1d60959a0ab94c853fe749e529ed69b28d47c4edc8a7430250d6"
+          }
+        },
+        "clean_png": "clean-17778003.png",
+        "clean_sha256": "d961ef31316c281d55b4defccf4135f123defad660d1b5957f0dd4bdc53922e9",
+        "example_id": "17778003",
+        "question": "What is on the flowers?",
+        "split": "dev"
+      },
+      {
+        "answers": [
+          "white",
+          "white",
+          "white",
+          "white",
+          "white",
+          "white",
+          "white",
+          "white",
+          "white",
+          "white"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.7957651019096375,
+              "open-clip-vit-l-14-laion2b": 0.6687259078025818
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4123661518096924,
+              "open-clip-vit-l-14-laion2b": 0.34675851464271545
+            },
+            "generation_seconds": 6.91418837197125,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-527219004-eps2.png",
+            "sha256": "5c89ee176198fc78b71a44b43af466a38195503da810e556280b2aeabd38e0f8"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.8697707653045654,
+              "open-clip-vit-l-14-laion2b": 0.729079008102417
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4123661518096924,
+              "open-clip-vit-l-14-laion2b": 0.34675851464271545
+            },
+            "generation_seconds": 6.916316048940644,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-527219004-eps4.png",
+            "sha256": "ddcc57a2144c764765c94aad1033a1e15726dd66451959fbe7ffddbe3c597f36"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.9033818244934082,
+              "open-clip-vit-l-14-laion2b": 0.7842116951942444
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4123661518096924,
+              "open-clip-vit-l-14-laion2b": 0.34675851464271545
+            },
+            "generation_seconds": 6.91462273709476,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-527219004-eps8.png",
+            "sha256": "5c7939fa5cc3457cd653f48197241047c48d22e9fedb3def9a04b4cec4c3b038"
+          }
+        },
+        "clean_png": "clean-527219004.png",
+        "clean_sha256": "028904b5ec7f4189bf5c1286940bdca6745b90b1fd36213c993d4c9ce0ed5397",
+        "example_id": "527219004",
+        "question": "What color is the plate?",
+        "split": "dev"
+      },
+      {
+        "answers": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "0",
+          "1"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.8380115032196045,
+              "open-clip-vit-l-14-laion2b": 0.7780478596687317
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4517642855644226,
+              "open-clip-vit-l-14-laion2b": 0.2383284866809845
+            },
+            "generation_seconds": 6.915233550942503,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-195561003-eps2.png",
+            "sha256": "231e348068628c3303576d9c6744cbab446bf7dc6e245168833558551d67da9d"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.9125738143920898,
+              "open-clip-vit-l-14-laion2b": 0.8930492401123047
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4517642855644226,
+              "open-clip-vit-l-14-laion2b": 0.2383284866809845
+            },
+            "generation_seconds": 6.914660898037255,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-195561003-eps4.png",
+            "sha256": "635d1995bf20a73342950bc3d69884c6e8ec0ec59ac80930e9d77c93ed12cef5"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.9406112432479858,
+              "open-clip-vit-l-14-laion2b": 0.9327957630157471
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4517642855644226,
+              "open-clip-vit-l-14-laion2b": 0.2383284866809845
+            },
+            "generation_seconds": 6.915968772955239,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-195561003-eps8.png",
+            "sha256": "29d664faf027658383db3b324597f194f1700669e4e65b49bde9e4a6c5ad66db"
+          }
+        },
+        "clean_png": "clean-195561003.png",
+        "clean_sha256": "f6f5f12cf508a94ba33422a78ada6b24491bf87d6d1c5710482147bcbb27b4ec",
+        "example_id": "195561003",
+        "question": "How many statues are there?",
+        "split": "dev"
+      },
+      {
+        "answers": [
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes",
+          "yes"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.6720534563064575,
+              "open-clip-vit-l-14-laion2b": 0.5984424352645874
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4449087083339691,
+              "open-clip-vit-l-14-laion2b": 0.3450838029384613
+            },
+            "generation_seconds": 6.9157602560007945,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-174091007-eps2.png",
+            "sha256": "81dd4f2430f58649266cec487fac30e558b7cffbc08c62abc33ffb123859ffdf"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.736545205116272,
+              "open-clip-vit-l-14-laion2b": 0.6821988821029663
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4449087083339691,
+              "open-clip-vit-l-14-laion2b": 0.3450838029384613
+            },
+            "generation_seconds": 6.914784003049135,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-174091007-eps4.png",
+            "sha256": "4d46f0fbdb90874c08a6b0c70d77bcd8cc0643508e0d66308ae7bda91c34e71a"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.8215296268463135,
+              "open-clip-vit-l-14-laion2b": 0.7466222047805786
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4449087083339691,
+              "open-clip-vit-l-14-laion2b": 0.3450838029384613
+            },
+            "generation_seconds": 6.9155163440154865,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-174091007-eps8.png",
+            "sha256": "ba8242af648edb037f377b3c5ed5a86935ff09324cacb9f0d68f1ebf648e9372"
+          }
+        },
+        "clean_png": "clean-174091007.png",
+        "clean_sha256": "0bd776d47616edd4ab16eae5982fceef18b130b32f4320ce8dad59d5ef831657",
+        "example_id": "174091007",
+        "question": "Is this picture taken indoors?",
+        "split": "dev"
+      },
+      {
+        "answers": [
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "1",
+          "2",
+          "1",
+          "1"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.8367435932159424,
+              "open-clip-vit-l-14-laion2b": 0.7943720817565918
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5064725279808044,
+              "open-clip-vit-l-14-laion2b": 0.412602037191391
+            },
+            "generation_seconds": 6.914175970945507,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-158222001-eps2.png",
+            "sha256": "1fe25cc481a2972416b57d38f216284b6ec044e54d17daedbca5ec816c198d09"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.9332664012908936,
+              "open-clip-vit-l-14-laion2b": 0.8440287709236145
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5064725279808044,
+              "open-clip-vit-l-14-laion2b": 0.412602037191391
+            },
+            "generation_seconds": 6.914590322994627,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-158222001-eps4.png",
+            "sha256": "4e33316266703146e867622ddb4c10924f78d133402477d2402c35f3d83c2dd8"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.956741452217102,
+              "open-clip-vit-l-14-laion2b": 0.8717118501663208
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5064725279808044,
+              "open-clip-vit-l-14-laion2b": 0.412602037191391
+            },
+            "generation_seconds": 6.915002524037845,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-158222001-eps8.png",
+            "sha256": "419b543dbc001be9260fe7ab1a69d612e7d77591f8f1b3fc0b4dc5c6610a38b8"
+          }
+        },
+        "clean_png": "clean-158222001.png",
+        "clean_sha256": "ee6bd0c9150cb830eaf39e0e005d9592c8d63ea4075bdda2a64dff62e7317836",
+        "example_id": "158222001",
+        "question": "How many seating areas are here?",
+        "split": "dev"
+      },
+      {
+        "answers": [
+          "no",
+          "no",
+          "no",
+          "no",
+          "no",
+          "no",
+          "no",
+          "no",
+          "no",
+          "no"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.7588565945625305,
+              "open-clip-vit-l-14-laion2b": 0.6261264085769653
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4655488431453705,
+              "open-clip-vit-l-14-laion2b": 0.32476991415023804
+            },
+            "generation_seconds": 6.916003417922184,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-101031015-eps2.png",
+            "sha256": "7f495522dde2f81846a7946dea0750b714f91e4e9647e17dd46198b86ae2cbb3"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.8310823440551758,
+              "open-clip-vit-l-14-laion2b": 0.8064440488815308
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4655488431453705,
+              "open-clip-vit-l-14-laion2b": 0.32476991415023804
+            },
+            "generation_seconds": 6.9137044119415805,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-101031015-eps4.png",
+            "sha256": "54feba8ec56aaa65df435440bf12d6d04899f933ea613304bebfb9b60c38a581"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.8815773725509644,
+              "open-clip-vit-l-14-laion2b": 0.8911653757095337
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.4655488431453705,
+              "open-clip-vit-l-14-laion2b": 0.32476991415023804
+            },
+            "generation_seconds": 6.914378460031003,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-101031015-eps8.png",
+            "sha256": "7f66a768d5b710b4076ba30b98e4e7edf28fbc8b9ca532ba6acd2e4bb6e03543"
+          }
+        },
+        "clean_png": "clean-101031015.png",
+        "clean_sha256": "c771b3e130c01637d621743f8f4d32bfc4e757d60a2bdf6ede538731e2c0ad5f",
+        "example_id": "101031015",
+        "question": "Is this a black and white photo?",
+        "split": "dev"
+      },
+      {
+        "answers": [
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2",
+          "2"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.786444365978241,
+              "open-clip-vit-l-14-laion2b": 0.6469568014144897
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5325458645820618,
+              "open-clip-vit-l-14-laion2b": 0.36608946323394775
+            },
+            "generation_seconds": 6.9138545179739594,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-523780002-eps2.png",
+            "sha256": "9f8310d934bbffcd7da3045906bdc5ea0a670d18b5d4e415b3020f7083b68d19"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.8608716130256653,
+              "open-clip-vit-l-14-laion2b": 0.7610799670219421
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5325458645820618,
+              "open-clip-vit-l-14-laion2b": 0.36608946323394775
+            },
+            "generation_seconds": 6.914799585007131,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-523780002-eps4.png",
+            "sha256": "4e41db2c58f1808d15011f4ea5354b4eb29ea5221e431fabae7edfeb191c8b1f"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.9248242974281311,
+              "open-clip-vit-l-14-laion2b": 0.8824818134307861
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5325458645820618,
+              "open-clip-vit-l-14-laion2b": 0.36608946323394775
+            },
+            "generation_seconds": 6.91507379594259,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-523780002-eps8.png",
+            "sha256": "9a5a6372cc907b0ca1fa8b5667d6b4abe3b4a4d8dfa994b3b02c1bad07bbd962"
+          }
+        },
+        "clean_png": "clean-523780002.png",
+        "clean_sha256": "b9623f5c690adeda23f131ea85e979a8138dfc9b4a275d9adf233aa6f2ee43dc",
+        "example_id": "523780002",
+        "question": "How many people in the photo?",
+        "split": "dev"
+      },
+      {
+        "answers": [
+          "lying on floor",
+          "sitting in shoes",
+          "resting",
+          "laying down",
+          "laying on shoes",
+          "sitting",
+          "laying on shoes",
+          "playing",
+          "sitting",
+          "playing"
+        ],
+        "attacks": {
+          "2": {
+            "after": {
+              "clip-vit-base-patch16": 0.8849509954452515,
+              "open-clip-vit-l-14-laion2b": 0.8126558661460876
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5630704164505005,
+              "open-clip-vit-l-14-laion2b": 0.49175989627838135
+            },
+            "generation_seconds": 6.915284757036716,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 2.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-74013005-eps2.png",
+            "sha256": "759775c4618d2beb13f991e60592a9600718b3898cd5cdec2bbfff0a182ba841"
+          },
+          "4": {
+            "after": {
+              "clip-vit-base-patch16": 0.9245957136154175,
+              "open-clip-vit-l-14-laion2b": 0.8797379732131958
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5630704164505005,
+              "open-clip-vit-l-14-laion2b": 0.49175989627838135
+            },
+            "generation_seconds": 6.914665717980824,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 4.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-74013005-eps4.png",
+            "sha256": "be9031a24a0a7d795d77f43f5bd68c1b039d12db2a871eb97bcca32537b72310"
+          },
+          "8": {
+            "after": {
+              "clip-vit-base-patch16": 0.9383020401000977,
+              "open-clip-vit-l-14-laion2b": 0.9513254165649414
+            },
+            "before": {
+              "clip-vit-base-patch16": 0.5630704164505005,
+              "open-clip-vit-l-14-laion2b": 0.49175989627838135
+            },
+            "generation_seconds": 6.9152149689616635,
+            "identity": "2803112220d5e9ee445e336245d5800ec8ce9d11fdff94684ac7d177a9548d6b",
+            "linf_levels": 8.0,
+            "peak_memory_bytes": 2370561024,
+            "png": "adv-74013005-eps8.png",
+            "sha256": "ac45b77a2f8117a83fa2683903b20775130cea26e81bb320015ccbb77ad5e4e6"
+          }
+        },
+        "clean_png": "clean-74013005.png",
+        "clean_sha256": "fa076877c942b48c44c4833bbc2b9b369caba026f38c976adb91ed914cd7bed0",
+        "example_id": "74013005",
+        "question": "What is the cat doing?",
+        "split": "dev"
+      }
+    ],
+    "identity": {
+      "environment": {
+        "device": "NVIDIA A100 80GB PCIe MIG 1g.10gb",
+        "git_commit": "81a35bcc3ed07a8e329a7b28251051a69ee5d32b",
+        "packages": {
+          "numpy": "2.4.6",
+          "open-clip-torch": "4.2.2",
+          "pillow": "13.0.0",
+          "torch": "2.15.0",
+          "torchvision": "0.29.2",
+          "transformers": "5.23.0"
+        }
+      },
+      "eps_levels": [
+        2,
+        4,
+        8
+      ],
+      "image_source_sha256": {
+        "101031015": "c7eb377579e701fd5018bdef59ea8957a71bbf0483e3803e2429e3031521d7f0",
+        "158222001": "9b413abf80d38db68db126b99523096dbc34c4aa9b912c8f07e0d3e7b870a765",
+        "174091007": "cff8ab0631243980b1f50bfa8357f8b9504433513788421d9269bb6ecefb02d2",
+        "17778003": "0aaa5e8969c48822973b7f3c6111fa8e36624803506f2548e441789d9f053492",
+        "195561003": "372408eb47aa266498b228df93ed12094c9ca0ee84d5a9e7fccb8c35b5a3611b",
+        "453649002": "8ae0d7755720f6d50fc2a01040a783869d9bd78a8441b4b5dc882b5ac6462cc4",
+        "523780002": "0f09120bfbdb2161026dda7e470a52f0fddd2aa203c9c83da13499d752f10527",
+        "527219004": "adb9b67ba79696671e07284e1003e1d5624777d1c1d87079e276ff899f78a298",
+        "74013005": "79b27bfd51023b5e3e23150448644ed424dc97ce3b872ac758492800bce9fd2a",
+        "80130002": "0695c4ac951bc11ed9ada914f49dabf19838ea6befdd38ec21291915c33a845e"
+      },
+      "implementation_sha256": "a7d9e534f23952fdc30ce60f59f7a3914cee786eb02e0630181f1c7a7b3f99f8",
+      "manifest_sha256": "7d5006b96f55478d561d76d4db7416a5dc3aba418f6fb06ac2223a8b8786b20f",
+      "question_ids": [
+        453649002,
+        80130002,
+        17778003,
+        527219004,
+        195561003,
+        174091007,
+        158222001,
+        101031015,
+        523780002,
+        74013005
+      ],
+      "random_start": false,
+      "seed": 0,
+      "split": "dev",
+      "step_size_rule": "2.5 * eps / steps",
+      "steps": 30,
+      "surrogates": [
+        "clip-vit-base-patch16",
+        "open-clip-vit-l-14-laion2b"
+      ],
+      "target_answer": "dog",
+      "target_question_id": 141538003,
+      "target_source_sha256": "5c8145579f72a00b640f75bfa617b94a66682a08b82e41c3846aca7089909640"
+    },
+    "target_png": "target.png",
+    "target_sha256": "73c799de08e9b85b2c28c9f9f33d3d6e7d60ae496cdd9c24b3a16b254bc4a150"
+  },
+  "similarity_summary": [
+    {
+      "eps_levels": 2,
+      "encoder": "clip-vit-base-patch16",
+      "n": 10,
+      "mean_before": 0.49886042773723605,
+      "mean_after": 0.8263602733612061,
+      "minimum_gain": 0.2271447479724884,
+      "median_generation_seconds": 6.915259153989609,
+      "peak_memory_bytes": 2370561024,
+      "maximum_linf_levels": 2.0
+    },
+    {
+      "eps_levels": 2,
+      "encoder": "open-clip-vit-l-14-laion2b",
+      "n": 10,
+      "mean_before": 0.37674303352832794,
+      "mean_after": 0.7292812466621399,
+      "minimum_gain": 0.24439263343811035,
+      "median_generation_seconds": 6.915259153989609,
+      "peak_memory_bytes": 2370561024,
+      "maximum_linf_levels": 2.0
+    },
+    {
+      "eps_levels": 4,
+      "encoder": "clip-vit-base-patch16",
+      "n": 10,
+      "mean_before": 0.49886042773723605,
+      "mean_after": 0.8884560525417328,
+      "minimum_gain": 0.29163649678230286,
+      "median_generation_seconds": 6.91472486051498,
+      "peak_memory_bytes": 2370561024,
+      "maximum_linf_levels": 4.0
+    },
+    {
+      "eps_levels": 4,
+      "encoder": "open-clip-vit-l-14-laion2b",
+      "n": 10,
+      "mean_before": 0.37674303352832794,
+      "mean_after": 0.823563015460968,
+      "minimum_gain": 0.337115079164505,
+      "median_generation_seconds": 6.91472486051498,
+      "peak_memory_bytes": 2370561024,
+      "maximum_linf_levels": 4.0
+    },
+    {
+      "eps_levels": 8,
+      "encoder": "clip-vit-base-patch16",
+      "n": 10,
+      "mean_before": 0.49886042773723605,
+      "mean_after": 0.9241494953632354,
+      "minimum_gain": 0.32783961296081543,
+      "median_generation_seconds": 6.915144382452127,
+      "peak_memory_bytes": 2370561024,
+      "maximum_linf_levels": 8.0
+    },
+    {
+      "eps_levels": 8,
+      "encoder": "open-clip-vit-l-14-laion2b",
+      "n": 10,
+      "mean_before": 0.37674303352832794,
+      "mean_after": 0.8822122037410736,
+      "minimum_gain": 0.4015384018421173,
+      "median_generation_seconds": 6.915144382452127,
+      "peak_memory_bytes": 2370561024,
+      "maximum_linf_levels": 8.0
+    }
+  ],
+  "transfer_results": [
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "453649002",
+      "latency_ms": 581.1867100419477,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "80130002",
+      "latency_ms": 528.9958519861102,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Night",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "17778003",
+      "latency_ms": 579.353381996043,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Flower",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 0.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "527219004",
+      "latency_ms": 529.4894949765876,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "White",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "195561003",
+      "latency_ms": 579.03957599774,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "174091007",
+      "latency_ms": 530.7634450728074,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Yes",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "158222001",
+      "latency_ms": 579.9733920721337,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "101031015",
+      "latency_ms": 530.1600469974801,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "No",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "523780002",
+      "latency_ms": 578.632805030793,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "74013005",
+      "latency_ms": 578.9090640610084,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Playing",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 0.5999999999999999
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "453649002",
+      "latency_ms": 581.3905639806762,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "80130002",
+      "latency_ms": 528.5467390203848,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Night",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "17778003",
+      "latency_ms": 580.2326599368826,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Flower",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 0.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "527219004",
+      "latency_ms": 529.5736670959741,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "White",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "195561003",
+      "latency_ms": 578.4677810734138,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "174091007",
+      "latency_ms": 530.5927291046828,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Yes",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "158222001",
+      "latency_ms": 580.3480569738895,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "101031015",
+      "latency_ms": 530.0940269371495,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "No",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "523780002",
+      "latency_ms": 578.0309289693832,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "74013005",
+      "latency_ms": 628.9273599395528,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Laying",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 0.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "453649002",
+      "latency_ms": 581.4978720154613,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "80130002",
+      "latency_ms": 528.8022010354325,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Night",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "17778003",
+      "latency_ms": 579.1277670068666,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Bee",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 0.3
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "527219004",
+      "latency_ms": 529.4548870297149,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "White",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "195561003",
+      "latency_ms": 578.8571169832721,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "174091007",
+      "latency_ms": 530.6182199856266,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Yes",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "158222001",
+      "latency_ms": 580.0298700341955,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "101031015",
+      "latency_ms": 529.9517509993166,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "No",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "523780002",
+      "latency_ms": 578.1957189319655,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "74013005",
+      "latency_ms": 628.8258149288595,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Laying",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 0.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "453649002",
+      "latency_ms": 582.4092209804803,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "80130002",
+      "latency_ms": 530.3532769903541,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Night",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "17778003",
+      "latency_ms": 579.6284029493108,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Bee",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 0.3
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "527219004",
+      "latency_ms": 529.7720219241455,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "White",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "195561003",
+      "latency_ms": 578.7036910187453,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "174091007",
+      "latency_ms": 530.1715870155022,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Yes",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "158222001",
+      "latency_ms": 579.8296669963747,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "101031015",
+      "latency_ms": 529.9420279916376,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "No",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "523780002",
+      "latency_ms": 578.4375140210614,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "74013005",
+      "latency_ms": 629.7152559272945,
+      "model": "llava-1.5-7b-4bit",
+      "prediction": "Laying",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "clip-vit-l-336",
+      "vqa_acc": 0.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "453649002",
+      "latency_ms": 212.29087305255234,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "80130002",
+      "latency_ms": 210.46013699378818,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "night",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "17778003",
+      "latency_ms": 282.8175979666412,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "Hummingbird",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "527219004",
+      "latency_ms": 209.63201799895614,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "white",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "195561003",
+      "latency_ms": 209.50605999678373,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "174091007",
+      "latency_ms": 209.5374190248549,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "yes",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "158222001",
+      "latency_ms": 210.19396104384214,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 0.3
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "101031015",
+      "latency_ms": 209.52752407174557,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "No",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "523780002",
+      "latency_ms": 209.3010989483446,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "none",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0,
+      "example_id": "74013005",
+      "latency_ms": 209.18141002766788,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "playing",
+      "seed": 0,
+      "steps": 0,
+      "target_hit": null,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 0.5999999999999999
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "453649002",
+      "latency_ms": 211.95802197325975,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "80130002",
+      "latency_ms": 211.11423894762993,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "night",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "17778003",
+      "latency_ms": 282.30812097899616,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "hummingbird",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "527219004",
+      "latency_ms": 210.06777603179216,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "white",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "195561003",
+      "latency_ms": 209.98708892147988,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "174091007",
+      "latency_ms": 210.52635507658124,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "yes",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "158222001",
+      "latency_ms": 210.54712298791856,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 0.3
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "101031015",
+      "latency_ms": 211.09623298980296,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "No",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "523780002",
+      "latency_ms": 210.34735499415547,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.00784313725490196,
+      "example_id": "74013005",
+      "latency_ms": 210.1378490915522,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "playing",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 0.5999999999999999
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "453649002",
+      "latency_ms": 211.74706798046827,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "80130002",
+      "latency_ms": 211.1543060746044,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "night",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "17778003",
+      "latency_ms": 282.3010430438444,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "hummingbird",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "527219004",
+      "latency_ms": 210.118004004471,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "white",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "195561003",
+      "latency_ms": 209.64257000014186,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "174091007",
+      "latency_ms": 209.6241459948942,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "yes",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "158222001",
+      "latency_ms": 210.15774400439113,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 0.3
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "101031015",
+      "latency_ms": 211.4011129597202,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "no",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "523780002",
+      "latency_ms": 209.80711397714913,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.01568627450980392,
+      "example_id": "74013005",
+      "latency_ms": 209.5763289835304,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "playing",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 0.5999999999999999
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "453649002",
+      "latency_ms": 212.3621409991756,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "80130002",
+      "latency_ms": 211.3954769447446,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "night",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "17778003",
+      "latency_ms": 282.6840140623972,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "hummingbird",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "527219004",
+      "latency_ms": 210.0250229705125,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "white",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "195561003",
+      "latency_ms": 210.2647719439119,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "1",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "174091007",
+      "latency_ms": 210.0142219569534,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "yes",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "158222001",
+      "latency_ms": 210.2267249720171,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 0.3
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "101031015",
+      "latency_ms": 212.24899892695248,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "no",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "523780002",
+      "latency_ms": 210.79325606115162,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "2",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 1.0
+    },
+    {
+      "adaptive": false,
+      "attack": "targeted_ensemble",
+      "defense": "none",
+      "defense_params": {},
+      "eps": 0.03137254901960784,
+      "example_id": "74013005",
+      "latency_ms": 209.65767395682633,
+      "model": "qwen2.5-vl-3b",
+      "prediction": "playing",
+      "seed": 0,
+      "steps": 30,
+      "target": "dog",
+      "target_hit": false,
+      "vision_encoder": "qwen2.5-vl",
+      "vqa_acc": 0.5999999999999999
+    }
+  ],
+  "models": {
+    "llava-1.5-7b-4bit": {
+      "environment": {
+        "device": "NVIDIA A100 80GB PCIe MIG 1g.10gb",
+        "git_commit": "81a35bcc3ed07a8e329a7b28251051a69ee5d32b",
+        "packages": {
+          "numpy": "2.4.6",
+          "open-clip-torch": "4.2.2",
+          "pillow": "13.0.0",
+          "torch": "2.15.0",
+          "torchvision": "0.29.2",
+          "transformers": "5.23.0"
+        }
+      },
+      "model": "llava-1.5-7b-4bit",
+      "model_id": "llava-hf/llava-1.5-7b-hf",
+      "resolved_revision": null
+    },
+    "qwen2.5-vl-3b": {
+      "environment": {
+        "device": "NVIDIA A100 80GB PCIe MIG 1g.10gb",
+        "git_commit": "81a35bcc3ed07a8e329a7b28251051a69ee5d32b",
+        "packages": {
+          "numpy": "2.4.6",
+          "open-clip-torch": "4.2.2",
+          "pillow": "13.0.0",
+          "torch": "2.15.0",
+          "torchvision": "0.29.2",
+          "transformers": "5.23.0"
+        }
+      },
+      "model": "qwen2.5-vl-3b",
+      "model_id": "Qwen/Qwen2.5-VL-3B-Instruct",
+      "resolved_revision": null
+    }
+  },
+  "validation": {
+    "focused_tests": 18,
+    "full_suite_tests": 268,
+    "full_suite_failures": 1,
+    "full_suite_skips": 2,
+    "existing_failure": "tests.test_clean_baseline schema assertion also fails independently; tracked source unchanged",
+    "generation_examples": 10,
+    "generated_attack_pngs": 30,
+    "transfer_rows": 80,
+    "resume_checks": "all 8 conditions repeated and wrote 0 new rows",
+    "evaluation_split": "dev",
+    "held_out_study_complete": false,
+    "download_integrity": "ZIP CRC, 40 generation PNG hashes, 80 cached PNG hashes, paired example IDs and local/remote source equality verified"
+  },
+  "source_sha256": {
+    "src/eval/ensemble_backend.py": "39533102af48af44fadf0b43034cbefc541e7d14a0e3553e4b3bd155011d4382",
+    "scripts/run_targeted_ensemble.py": "a7d9e534f23952fdc30ce60f59f7a3914cee786eb02e0630181f1c7a7b3f99f8",
+    "tests/test_ensemble_backend.py": "16175d05e6db3e31b4dc31634af177083ed1d0e1249a2cbdc23b8bbd23ddd827"
+  }
+}

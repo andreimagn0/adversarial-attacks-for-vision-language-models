@@ -62,8 +62,19 @@ target. Qwen does not share LLaVA's CLIP vision tower. See
 [#13](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/13).
 
 Captioning, CTP backdoor experiments, and additional model variants are stretch
-work. A reduction from four defenses to two is a fallback if time requires it;
-no reduced set has been selected here.
+work; the CTP backdoor feasibility assessment
+([#25](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/25),
+**deferred to future work** for time) is recorded in
+[docs/ctp_backdoor_feasibility.md](docs/ctp_backdoor_feasibility.md). A reduction
+from four defenses to two is a fallback if time requires it; no reduced set has
+been selected here.
+
+The first additional variant is Qwen2.5-VL-7B-Instruct
+([#26](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/26)),
+registered as `qwen2.5-vl-7b` (bf16, ~24 GB VRAM) and `qwen2.5-vl-7b-4bit`
+(NF4 language model, vision tower kept in bf16). Its clean baseline comes from
+`scripts/run_clean_baseline.py`; clean+defense and transfer runs come from
+`scripts/eval_qwen7b.py`.
 
 ## Repository layout
 
@@ -339,7 +350,7 @@ all 14 required fields:
 | `eps` | `float` | `[0, 1]` pixel-space $L_\infty$ budget (`0.0` for clean) |
 | `steps` | `int` | Optimization steps (`0` for clean, `1` for FGSM, etc.) |
 | `defense` | `str` | Defense name (`none`, `jpeg`, `gaussian_blur`, `bit_depth`, etc.) |
-| `defense_params` | `dict` | Defense hyperparameters (e.g., `{"quality": 75}` or `{}`) |
+| `defense_params` | `dict` | Effective defense hyperparameters, defaults included: `{"quality": 75}` (`jpeg`), `{"sigma": 1.0}` (`gaussian_blur`, float), `{"bits": 4}` (`bit_depth`), `{"scale_min": 0.9, "scale_max": 1.1, "target_size": 336}` (`random_resize_pad`, seed in `seed`), `{}` (`none`) |
 | `adaptive` | `bool` | Whether the attack adapts to the defense (BPDA/EOT/differentiable) |
 | `prediction` | `str` | Raw model answer string |
 | `vqa_acc` | `float` | VQA v2 soft accuracy in `[0.0, 1.0]` |

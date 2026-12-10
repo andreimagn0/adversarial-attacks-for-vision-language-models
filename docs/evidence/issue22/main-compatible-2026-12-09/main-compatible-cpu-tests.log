@@ -1,0 +1,502 @@
+nohup: ignoring input
+test_budget_and_range (test_bim.TestBIMSteps.test_budget_and_range) ... ok
+test_constant_gradient_saturates_at_eps (test_bim.TestBIMSteps.test_constant_gradient_saturates_at_eps) ... ok
+test_each_call_sees_current_iterate (test_bim.TestBIMSteps.test_each_call_sees_current_iterate) ... ok
+test_eps_zero_returns_copy_without_model_call (test_bim.TestBIMSteps.test_eps_zero_returns_copy_without_model_call) ... ok
+test_losses_reset_each_run (test_bim.TestBIMSteps.test_losses_reset_each_run) ... ok
+test_output_contract_and_no_mutation (test_bim.TestBIMSteps.test_output_contract_and_no_mutation) ... ok
+test_projects_after_every_step (test_bim.TestBIMSteps.test_projects_after_every_step) ... ok
+test_stays_on_8bit_grid (test_bim.TestBIMSteps.test_stays_on_8bit_grid) ... ok
+test_raises_objective_in_both_modes (test_bim.TestBIMWithStubModel.test_raises_objective_in_both_modes) ... ok
+test_default_steps_scale_up_for_small_alpha (test_bim.TestSchedule.test_default_steps_scale_up_for_small_alpha) ... ok
+test_defaults_and_config (test_bim.TestSchedule.test_defaults_and_config) ... ok
+test_kurakin_steps (test_bim.TestSchedule.test_kurakin_steps) ... ok
+test_overrides_and_alpha_in_name (test_bim.TestSchedule.test_overrides_and_alpha_in_name) ... ok
+test_parameter_validation (test_bim.TestSchedule.test_parameter_validation) ... ok
+test_batch_channels_and_no_aliasing (test_bit_depth.BitDepthDefenseTests.test_batch_channels_and_no_aliasing) ... ok
+test_cuda_preserves_device_dtype_and_matches_cpu (test_bit_depth.BitDepthDefenseTests.test_cuda_preserves_device_dtype_and_matches_cpu) ... skipped 'CUDA is not available'
+test_default_callable_and_shared_interface (test_bit_depth.BitDepthDefenseTests.test_default_callable_and_shared_interface) ... ok
+test_dtype_device_range_and_small_shapes (test_bit_depth.BitDepthDefenseTests.test_dtype_device_range_and_small_shapes) ... ok
+test_endpoints_exact_levels_and_ties_to_even (test_bit_depth.BitDepthDefenseTests.test_endpoints_exact_levels_and_ties_to_even) ... ok
+test_grad_enabled_input_has_no_fake_gradient (test_bit_depth.BitDepthDefenseTests.test_grad_enabled_input_has_no_fake_gradient) ... ok
+test_input_validation (test_bit_depth.BitDepthDefenseTests.test_input_validation) ... ok
+test_low_precision_promotes_before_scaling (test_bit_depth.BitDepthDefenseTests.test_low_precision_promotes_before_scaling) ... ok
+test_midpoint_neighbors_go_to_opposite_levels (test_bit_depth.BitDepthDefenseTests.test_midpoint_neighbors_go_to_opposite_levels) ... ok
+test_noncontiguous_and_expanded_inputs (test_bit_depth.BitDepthDefenseTests.test_noncontiguous_and_expanded_inputs) ... ok
+test_parameter_validation (test_bit_depth.BitDepthDefenseTests.test_parameter_validation) ... ok
+test_presets_match_independent_grid_reference (test_bit_depth.BitDepthDefenseTests.test_presets_match_independent_grid_reference) ... ok
+test_reapplying_quantization_does_not_move_level_values (test_bit_depth.BitDepthDefenseTests.test_reapplying_quantization_does_not_move_level_values) ... ok
+test_defaults_read_committed_dev_split (test_check_scripts.CheckScriptExampleTests.test_defaults_read_committed_dev_split) ... ok
+test_load_examples_selects_manifest_rows_in_order (test_check_scripts.CheckScriptExampleTests.test_load_examples_selects_manifest_rows_in_order) ... ok
+test_missing_images_stop_before_model_load (test_check_scripts.CheckScriptExampleTests.test_missing_images_stop_before_model_load) ... ok
+test_missing_file_is_empty (test_clean_baseline.ExistingIdsTests.test_missing_file_is_empty) ... ok
+test_refuses_duplicate_ids (test_clean_baseline.ExistingIdsTests.test_refuses_duplicate_ids) ... ok
+test_refuses_ids_outside_split (test_clean_baseline.ExistingIdsTests.test_refuses_ids_outside_split) ... ok
+test_refuses_mismatched_rows (test_clean_baseline.ExistingIdsTests.test_refuses_mismatched_rows) ... ok
+test_latency_covers_only_the_model_call (test_clean_baseline.RunCleanBaselineTests.test_latency_covers_only_the_model_call) ... ok
+test_nothing_pending_runs_nothing (test_clean_baseline.RunCleanBaselineTests.test_nothing_pending_runs_nothing) ... ok
+test_rejects_non_string_prediction_and_bad_warmup (test_clean_baseline.RunCleanBaselineTests.test_rejects_non_string_prediction_and_bad_warmup) ... ok
+test_repetitions_default_is_five (test_clean_baseline.RunCleanBaselineTests.test_repetitions_default_is_five) ... ok
+test_repetitions_report_median_and_score_first_prediction (test_clean_baseline.RunCleanBaselineTests.test_repetitions_report_median_and_score_first_prediction) ... ok
+test_resume_skips_existing_ids (test_clean_baseline.RunCleanBaselineTests.test_resume_skips_existing_ids) ... ok
+test_rows_have_schema_fields_and_clean_values (test_clean_baseline.RunCleanBaselineTests.test_rows_have_schema_fields_and_clean_values) ... ok
+test_sync_wraps_each_timed_call_and_scoring_is_outside (test_clean_baseline.RunCleanBaselineTests.test_sync_wraps_each_timed_call_and_scoring_is_outside) ... ok
+test_warmup_runs_on_first_example_and_is_not_written (test_clean_baseline.RunCleanBaselineTests.test_warmup_runs_on_first_example_and_is_not_written) ... ok
+test_answer_flags (test_clean_baseline.SummaryAndCliTests.test_answer_flags) ... ok
+test_load_image_tensor_is_canonical (test_clean_baseline.SummaryAndCliTests.test_load_image_tensor_is_canonical) ... ok
+test_parse_args_defaults (test_clean_baseline.SummaryAndCliTests.test_parse_args_defaults) ... ok
+test_summary_stats_and_flags (test_clean_baseline.SummaryAndCliTests.test_summary_stats_and_flags) ... ok
+test_vision_encoders_cover_all_models (test_clean_baseline.SummaryAndCliTests.test_vision_encoders_cover_all_models) ... ok
+test_changed_checkpoint_or_timing_refuses_resume (test_clean_defense_study.CleanStudyTests.test_changed_checkpoint_or_timing_refuses_resume) ... CONDITION {"defense":"none","defense_params":{}} pending 2
+{"completed": 1, "expected": 6, "condition": {"defense": "none", "defense_params": {}}, "id": "1", "accuracy": 1.0, "latency_ms": 0.0010835356079041958}
+{"completed": 2, "expected": 6, "condition": {"defense": "none", "defense_params": {}}, "id": "2", "accuracy": 1.0, "latency_ms": 0.001962005626410246}
+CONDITION {"defense":"jpeg","defense_params":{"quality":75}} pending 2
+{"completed": 3, "expected": 6, "condition": {"defense": "jpeg", "defense_params": {"quality": 75}}, "id": "1", "accuracy": 1.0, "latency_ms": 4.288972995709628}
+{"completed": 4, "expected": 6, "condition": {"defense": "jpeg", "defense_params": {"quality": 75}}, "id": "2", "accuracy": 1.0, "latency_ms": 4.284073074813932}
+CONDITION {"defense":"random_resize_pad","defense_params":{"scale_range":[0.9,1.1]}} pending 2
+{"completed": 5, "expected": 6, "condition": {"defense": "random_resize_pad", "defense_params": {"scale_range": [0.9, 1.1]}}, "id": "1", "accuracy": 1.0, "latency_ms": 4.498832975514233}
+{"completed": 6, "expected": 6, "condition": {"defense": "random_resize_pad", "defense_params": {"scale_range": [0.9, 1.1]}}, "id": "2", "accuracy": 1.0, "latency_ms": 4.428277024999261}
+Wrote 6 new rows; 6/6 complete
+ok
+test_eval_requires_frozen_settings (test_clean_defense_study.CleanStudyTests.test_eval_requires_frozen_settings) ... ok
+test_interrupted_tail_recovery_and_duplicate_rejection (test_clean_defense_study.CleanStudyTests.test_interrupted_tail_recovery_and_duplicate_rejection) ... CONDITION {"defense":"none","defense_params":{}} pending 2
+{"completed": 1, "expected": 6, "condition": {"defense": "none", "defense_params": {}}, "id": "1", "accuracy": 1.0, "latency_ms": 0.0007039634510874748}
+{"completed": 2, "expected": 6, "condition": {"defense": "none", "defense_params": {}}, "id": "2", "accuracy": 1.0, "latency_ms": 0.0011925003491342068}
+CONDITION {"defense":"jpeg","defense_params":{"quality":75}} pending 2
+{"completed": 3, "expected": 6, "condition": {"defense": "jpeg", "defense_params": {"quality": 75}}, "id": "1", "accuracy": 1.0, "latency_ms": 4.413687507621944}
+{"completed": 4, "expected": 6, "condition": {"defense": "jpeg", "defense_params": {"quality": 75}}, "id": "2", "accuracy": 1.0, "latency_ms": 4.3560549966059625}
+CONDITION {"defense":"random_resize_pad","defense_params":{"scale_range":[0.9,1.1]}} pending 2
+{"completed": 5, "expected": 6, "condition": {"defense": "random_resize_pad", "defense_params": {"scale_range": [0.9, 1.1]}}, "id": "1", "accuracy": 1.0, "latency_ms": 4.455117043107748}
+{"completed": 6, "expected": 6, "condition": {"defense": "random_resize_pad", "defense_params": {"scale_range": [0.9, 1.1]}}, "id": "2", "accuracy": 1.0, "latency_ms": 4.452161490917206}
+Wrote 6 new rows; 6/6 complete
+Wrote 0 new rows; study already complete
+ok
+test_paired_conditions_resume_without_loading_and_pin_both_revisions (test_clean_defense_study.CleanStudyTests.test_paired_conditions_resume_without_loading_and_pin_both_revisions) ... CONDITION {"defense":"none","defense_params":{}} pending 2
+{"completed": 1, "expected": 6, "condition": {"defense": "none", "defense_params": {}}, "id": "1", "accuracy": 1.0, "latency_ms": 0.0007575144991278648}
+{"completed": 2, "expected": 6, "condition": {"defense": "none", "defense_params": {}}, "id": "2", "accuracy": 1.0, "latency_ms": 0.001103500835597515}
+CONDITION {"defense":"jpeg","defense_params":{"quality":75}} pending 2
+{"completed": 3, "expected": 6, "condition": {"defense": "jpeg", "defense_params": {"quality": 75}}, "id": "1", "accuracy": 1.0, "latency_ms": 4.431801557075232}
+{"completed": 4, "expected": 6, "condition": {"defense": "jpeg", "defense_params": {"quality": 75}}, "id": "2", "accuracy": 1.0, "latency_ms": 4.43132797954604}
+CONDITION {"defense":"random_resize_pad","defense_params":{"scale_range":[0.9,1.1]}} pending 2
+{"completed": 5, "expected": 6, "condition": {"defense": "random_resize_pad", "defense_params": {"scale_range": [0.9, 1.1]}}, "id": "1", "accuracy": 1.0, "latency_ms": 4.423744510859251}
+{"completed": 6, "expected": 6, "condition": {"defense": "random_resize_pad", "defense_params": {"scale_range": [0.9, 1.1]}}, "id": "2", "accuracy": 1.0, "latency_ms": 4.426997038535774}
+Wrote 6 new rows; 6/6 complete
+Wrote 0 new rows; study already complete
+ok
+test_adaptive_targeted_and_llava_whitebox_rejected (test_course_backend.CourseBackendTests.test_adaptive_targeted_and_llava_whitebox_rejected) ... ok
+test_changed_image_source_and_checkpoint_identity_cannot_resume (test_course_backend.CourseBackendTests.test_changed_image_source_and_checkpoint_identity_cannot_resume) ... ok
+test_changed_sources_or_selection_refused (test_course_backend.CourseBackendTests.test_changed_sources_or_selection_refused) ... ok
+test_every_defense_constructs_and_fgsm_bim_configs_match (test_course_backend.CourseBackendTests.test_every_defense_constructs_and_fgsm_bim_configs_match) ... ok
+test_frozen_selection_is_model_specific (test_course_backend.CourseBackendTests.test_frozen_selection_is_model_specific) ... ok
+test_nonadaptive_attack_png_reused_across_defenses_and_restart (test_course_backend.CourseBackendTests.test_nonadaptive_attack_png_reused_across_defenses_and_restart) ... ok
+test_png_budget_and_exact_clean_pixels_checked (test_course_backend.CourseBackendTests.test_png_budget_and_exact_clean_pixels_checked) ... ok
+test_prepare_round_trip_is_portable_pinned_and_idempotent (test_course_backend.CourseBackendTests.test_prepare_round_trip_is_portable_pinned_and_idempotent) ... ok
+test_random_transform_repeat_is_seeded_without_global_rng_drift (test_course_backend.CourseBackendTests.test_random_transform_repeat_is_seeded_without_global_rng_drift) ... ok
+test_zero_warmup_loads_before_timer_and_complete_resume_loads_nothing (test_course_backend.CourseBackendTests.test_zero_warmup_loads_before_timer_and_complete_resume_loads_nothing) ... ok
+test_coco_filename_and_url_formatting (test_dataset.VQAv2SubsetTests.test_coco_filename_and_url_formatting) ... ok
+test_committed_subset_manifest_if_present (test_dataset.VQAv2SubsetTests.test_committed_subset_manifest_if_present) ... ok
+test_limit_and_missing_images (test_dataset.VQAv2SubsetTests.test_limit_and_missing_images) ... ok
+test_manifest_round_trip_and_loader_returns_image_question_answers (test_dataset.VQAv2SubsetTests.test_manifest_round_trip_and_loader_returns_image_question_answers) ... ok
+test_sample_is_deterministic_and_disjoint (test_dataset.VQAv2SubsetTests.test_sample_is_deterministic_and_disjoint) ... ok
+test_report_and_selection_artifacts_and_invalid_input (test_defense_costs.CLITests.test_report_and_selection_artifacts_and_invalid_input) ... ok
+test_canonical_parameters_and_deterministic_final_tie_break (test_defense_costs.CostTests.test_canonical_parameters_and_deterministic_final_tie_break) ... ok
+test_group_models_encoders_seeds_separately (test_defense_costs.CostTests.test_group_models_encoders_seeds_separately) ... ok
+test_keep_one_and_no_eligible_setting (test_defense_costs.CostTests.test_keep_one_and_no_eligible_setting) ... ok
+test_missing_whole_setting_reports_incomplete_grid (test_defense_costs.CostTests.test_missing_whole_setting_reports_incomplete_grid) ... ok
+test_paired_soft_accuracy_latency_and_budget (test_defense_costs.CostTests.test_paired_soft_accuracy_latency_and_budget) ... ok
+test_parameter_order_and_integer_ids (test_defense_costs.CostTests.test_parameter_order_and_integer_ids) ... ok
+test_reject_incomplete_duplicate_mismatched_and_dirty_results (test_defense_costs.CostTests.test_reject_incomplete_duplicate_mismatched_and_dirty_results) ... ok
+test_reject_invalid_grid_and_options (test_defense_costs.CostTests.test_reject_invalid_grid_and_options) ... ok
+test_selects_each_defense_by_accuracy_regardless_of_latency (test_defense_costs.CostTests.test_selects_each_defense_by_accuracy_regardless_of_latency) ... ok
+test_setting_must_pass_on_every_seed (test_defense_costs.CostTests.test_setting_must_pass_on_every_seed) ... ok
+test_baseline_and_invalid_measurement_setup (test_defense_costs.MeasurementTests.test_baseline_and_invalid_measurement_setup) ... ok
+test_default_repetitions_median_and_first_prediction (test_defense_costs.MeasurementTests.test_default_repetitions_median_and_first_prediction) ... ok
+test_warmup_sync_timing_scoring_and_first_sample (test_defense_costs.MeasurementTests.test_warmup_sync_timing_scoring_and_first_sample) ... ok
+test_attack_state_is_not_left_behind (test_embedding_attack.HFAttackTests.test_attack_state_is_not_left_behind) ... ok
+test_cosine_drops_below_a_random_noise_control (test_embedding_attack.HFAttackTests.test_cosine_drops_below_a_random_noise_control) ... ok
+test_craft_and_save_measures_the_saved_png (test_embedding_attack.HFAttackTests.test_craft_and_save_measures_the_saved_png) ... ok
+test_gradient_vanishes_at_the_clean_point (test_embedding_attack.HFAttackTests.test_gradient_vanishes_at_the_clean_point) ... ok
+test_invalid_arguments (test_embedding_attack.HFAttackTests.test_invalid_arguments) ... ok
+test_seed_controls_the_random_start (test_embedding_attack.HFAttackTests.test_seed_controls_the_random_start) ... ok
+test_similarity_of_identical_images_is_one (test_embedding_attack.HFAttackTests.test_similarity_of_identical_images_is_one) ... ok
+test_stays_in_budget_and_range (test_embedding_attack.HFAttackTests.test_stays_in_budget_and_range) ... ok
+test_zero_eps_returns_a_copy (test_embedding_attack.HFAttackTests.test_zero_eps_returns_a_copy) ... ok
+test_append_log_writes_json_lines (test_embedding_attack.LogTests.test_append_log_writes_json_lines) ... ok
+test_attack_state_is_not_left_behind (test_embedding_attack.OpenCLIPAttackTests.test_attack_state_is_not_left_behind) ... ok
+test_cosine_drops_below_a_random_noise_control (test_embedding_attack.OpenCLIPAttackTests.test_cosine_drops_below_a_random_noise_control) ... ok
+test_craft_and_save_measures_the_saved_png (test_embedding_attack.OpenCLIPAttackTests.test_craft_and_save_measures_the_saved_png) ... ok
+test_gradient_vanishes_at_the_clean_point (test_embedding_attack.OpenCLIPAttackTests.test_gradient_vanishes_at_the_clean_point) ... ok
+test_invalid_arguments (test_embedding_attack.OpenCLIPAttackTests.test_invalid_arguments) ... ok
+test_seed_controls_the_random_start (test_embedding_attack.OpenCLIPAttackTests.test_seed_controls_the_random_start) ... ok
+test_similarity_of_identical_images_is_one (test_embedding_attack.OpenCLIPAttackTests.test_similarity_of_identical_images_is_one) ... ok
+test_stays_in_budget_and_range (test_embedding_attack.OpenCLIPAttackTests.test_stays_in_budget_and_range) ... ok
+test_zero_eps_returns_a_copy (test_embedding_attack.OpenCLIPAttackTests.test_zero_eps_returns_a_copy) ... ok
+test_budget_without_an_8_bit_level_raises (test_embedding_attack.QuantizeTests.test_budget_without_an_8_bit_level_raises) ... ok
+test_fractional_budget_is_not_exceeded_by_rounding (test_embedding_attack.QuantizeTests.test_fractional_budget_is_not_exceeded_by_rounding) ... ok
+test_result_is_on_the_grid_and_inside_the_budget (test_embedding_attack.QuantizeTests.test_result_is_on_the_grid_and_inside_the_budget) ... ok
+test_zero_eps_on_the_grid_returns_the_clean_image (test_embedding_attack.QuantizeTests.test_zero_eps_on_the_grid_returns_the_clean_image) ... ok
+test_deleted_png_is_recrafted_without_a_duplicate_row (test_embedding_attack.ResumeTests.test_deleted_png_is_recrafted_without_a_duplicate_row) ... ok
+test_duplicate_rows_are_refused (test_embedding_attack.ResumeTests.test_duplicate_rows_are_refused) ... ok
+test_other_steps_or_seed_is_refused (test_embedding_attack.ResumeTests.test_other_steps_or_seed_is_refused) ... ok
+test_same_settings_resume (test_embedding_attack.ResumeTests.test_same_settings_resume) ... ok
+test_every_value_moves_by_eps_unless_clipped (test_embedding_attack.SignNoiseTests.test_every_value_moves_by_eps_unless_clipped) ... ok
+test_changed_attack_pixels_fail_even_inside_budget (test_ensemble_backend.EnsembleBackendTests.test_changed_attack_pixels_fail_even_inside_budget) ... ok
+test_clean_uses_identical_examples_but_no_target_score (test_ensemble_backend.EnsembleBackendTests.test_clean_uses_identical_examples_but_no_target_score) ... ok
+test_factory_defers_model_loading_until_pre_timer_synchronize (test_ensemble_backend.EnsembleBackendTests.test_factory_defers_model_loading_until_pre_timer_synchronize) ... ok
+test_loaded_model_must_match_identity_revision (test_ensemble_backend.EnsembleBackendTests.test_loaded_model_must_match_identity_revision) ... ok
+test_modified_manifest_or_wrong_budget_is_rejected (test_ensemble_backend.EnsembleBackendTests.test_modified_manifest_or_wrong_budget_is_rejected) ... ok
+test_saved_attack_scores_target_and_resume_does_no_inference (test_ensemble_backend.EnsembleBackendTests.test_saved_attack_scores_target_and_resume_does_no_inference) ... ok
+test_unpinned_backend_revision_is_refused_before_loading (test_ensemble_backend.EnsembleBackendTests.test_unpinned_backend_revision_is_refused_before_loading) ... ok
+test_zero_warmup_loads_before_timer_and_complete_resume_never_loads (test_ensemble_backend.EnsembleBackendTests.test_zero_warmup_loads_before_timer_and_complete_resume_never_loads) ... ok
+test_aggregate_rows_computes_clean_untargeted_and_targeted (test_eval_and_aggregate.AggregateTests.test_aggregate_rows_computes_clean_untargeted_and_targeted) ... ok
+test_cli_end_to_end (test_eval_and_aggregate.AggregateTests.test_cli_end_to_end) ... ok
+test_duplicate_example_in_condition_raises (test_eval_and_aggregate.AggregateTests.test_duplicate_example_in_condition_raises) ... ok
+test_ambiguous_clean_baselines_raise (test_eval_and_aggregate.CleanBaselineTests.test_ambiguous_clean_baselines_raise) ... ok
+test_defended_attack_uses_clean_run_with_same_defense (test_eval_and_aggregate.CleanBaselineTests.test_defended_attack_uses_clean_run_with_same_defense) ... ok
+test_defense_params_must_match (test_eval_and_aggregate.CleanBaselineTests.test_defense_params_must_match) ... ok
+test_falls_back_to_undefended_clean_run_with_warning (test_eval_and_aggregate.CleanBaselineTests.test_falls_back_to_undefended_clean_run_with_warning) ... ok
+test_missing_baseline_warns_and_leaves_asr_empty (test_eval_and_aggregate.CleanBaselineTests.test_missing_baseline_warns_and_leaves_asr_empty) ... ok
+test_single_clean_seed_is_reused_for_all_attack_seeds (test_eval_and_aggregate.CleanBaselineTests.test_single_clean_seed_is_reused_for_all_attack_seeds) ... ok
+test_undefended_attack_uses_undefended_clean_run (test_eval_and_aggregate.CleanBaselineTests.test_undefended_attack_uses_undefended_clean_run) ... ok
+test_targeted_asr_handles_none_and_booleans (test_eval_and_aggregate.EvalMetricsTests.test_targeted_asr_handles_none_and_booleans) ... ok
+test_untargeted_asr_custom_threshold_and_zero_denom (test_eval_and_aggregate.EvalMetricsTests.test_untargeted_asr_custom_threshold_and_zero_denom) ... ok
+test_untargeted_asr_uses_clean_correct_denominator (test_eval_and_aggregate.EvalMetricsTests.test_untargeted_asr_uses_clean_correct_denominator) ... ok
+test_load_results_reports_file_and_line_on_error (test_eval_and_aggregate.ResultLoggingTests.test_load_results_reports_file_and_line_on_error) ... ok
+test_optional_target_field (test_eval_and_aggregate.ResultLoggingTests.test_optional_target_field) ... ok
+test_schema_fields_and_round_trip (test_eval_and_aggregate.ResultLoggingTests.test_schema_fields_and_round_trip) ... ok
+test_validation_rejects_bad_rows (test_eval_and_aggregate.ResultLoggingTests.test_validation_rejects_bad_rows) ... ok
+test_cli_writes_seed_average_csv (test_eval_and_aggregate.SeedAverageTests.test_cli_writes_seed_average_csv) ... ok
+test_one_row_per_condition_with_mean_and_std (test_eval_and_aggregate.SeedAverageTests.test_one_row_per_condition_with_mean_and_std) ... ok
+test_single_seed_has_empty_std (test_eval_and_aggregate.SeedAverageTests.test_single_seed_has_empty_std) ... ok
+test_all_examples_excluded_leaves_asr_empty (test_eval_and_aggregate.TargetedExclusionTests.test_all_examples_excluded_leaves_asr_empty) ... ok
+test_clean_prediction_equal_to_target_is_excluded (test_eval_and_aggregate.TargetedExclusionTests.test_clean_prediction_equal_to_target_is_excluded) ... ok
+test_missing_baseline_excludes_nothing (test_eval_and_aggregate.TargetedExclusionTests.test_missing_baseline_excludes_nothing) ... ok
+test_missing_target_warns_and_excludes_nothing (test_eval_and_aggregate.TargetedExclusionTests.test_missing_target_warns_and_excludes_nothing) ... ok
+test_seed_average_reports_exclusions (test_eval_and_aggregate.TargetedExclusionTests.test_seed_average_reports_exclusions) ... ok
+test_uses_clean_run_with_same_defense (test_eval_and_aggregate.TargetedExclusionTests.test_uses_clean_run_with_same_defense) ... ok
+test_alpha_defaults_to_eps (test_fgsm.TestAttackInterface.test_alpha_defaults_to_eps) ... ok
+test_base_class_is_abstract (test_fgsm.TestAttackInterface.test_base_class_is_abstract) ... ok
+test_fgsm_parameters_and_config (test_fgsm.TestAttackInterface.test_fgsm_parameters_and_config) ... ok
+test_input_validation (test_fgsm.TestAttackInterface.test_input_validation) ... ok
+test_label_by_mode (test_fgsm.TestAttackInterface.test_label_by_mode) ... ok
+test_parameter_validation (test_fgsm.TestAttackInterface.test_parameter_validation) ... ok
+test_project (test_fgsm.TestAttackInterface.test_project) ... ok
+test_both_modes_ascend (test_fgsm.TestFGSMStep.test_both_modes_ascend) ... ok
+test_budget_and_range (test_fgsm.TestFGSMStep.test_budget_and_range) ... ok
+test_calls_loss_once_with_mode_and_answer (test_fgsm.TestFGSMStep.test_calls_loss_once_with_mode_and_answer) ... ok
+test_eps_zero_returns_copy_without_model_call (test_fgsm.TestFGSMStep.test_eps_zero_returns_copy_without_model_call) ... ok
+test_input_with_requires_grad_is_untouched (test_fgsm.TestFGSMStep.test_input_with_requires_grad_is_untouched) ... ok
+test_losses_reset_each_run (test_fgsm.TestFGSMStep.test_losses_reset_each_run) ... ok
+test_matches_formula (test_fgsm.TestFGSMStep.test_matches_formula) ... ok
+test_output_contract_and_no_mutation (test_fgsm.TestFGSMStep.test_output_contract_and_no_mutation) ... ok
+test_stays_on_8bit_grid (test_fgsm.TestFGSMStep.test_stays_on_8bit_grid) ... ok
+test_raises_objective_in_both_modes (test_fgsm.TestFGSMWithStubModel.test_raises_objective_in_both_modes) ... ok
+test_batch_independence_and_no_input_or_output_aliasing (test_gaussian.GaussianBlurDefenseTests.test_batch_independence_and_no_input_or_output_aliasing) ... ok
+test_constants_and_tiny_dimensions_use_replicated_edges (test_gaussian.GaussianBlurDefenseTests.test_constants_and_tiny_dimensions_use_replicated_edges) ... ok
+test_cpu_autocast_does_not_change_float32_computation (test_gaussian.GaussianBlurDefenseTests.test_cpu_autocast_does_not_change_float32_computation) ... ok
+test_cuda_autocast_does_not_change_float32_computation (test_gaussian.GaussianBlurDefenseTests.test_cuda_autocast_does_not_change_float32_computation) ... skipped 'CUDA is not available'
+test_cuda_preserves_dtype_device_and_gradients (test_gaussian.GaussianBlurDefenseTests.test_cuda_preserves_dtype_device_and_gradients) ... skipped 'CUDA is not available'
+test_default_callable_and_shared_interface (test_gaussian.GaussianBlurDefenseTests.test_default_callable_and_shared_interface) ... ok
+test_dtype_shape_device_and_range (test_gaussian.GaussianBlurDefenseTests.test_dtype_shape_device_and_range) ... ok
+test_endpoint_pixels_stay_in_range_at_every_working_precision (test_gaussian.GaussianBlurDefenseTests.test_endpoint_pixels_stay_in_range_at_every_working_precision) ... ok
+test_gradient_is_real_nonzero_and_matches_finite_differences (test_gaussian.GaussianBlurDefenseTests.test_gradient_is_real_nonzero_and_matches_finite_differences) ... ok
+test_gradient_matches_independent_boundary_adjoint_for_every_sigma (test_gaussian.GaussianBlurDefenseTests.test_gradient_matches_independent_boundary_adjoint_for_every_sigma) ... ok
+test_impulse_has_derived_support_and_no_channel_leakage (test_gaussian.GaussianBlurDefenseTests.test_impulse_has_derived_support_and_no_channel_leakage) ... ok
+test_input_validation (test_gaussian.GaussianBlurDefenseTests.test_input_validation) ... ok
+test_noncontiguous_and_expanded_tensors (test_gaussian.GaussianBlurDefenseTests.test_noncontiguous_and_expanded_tensors) ... ok
+test_presets_match_numpy_reference_including_boundaries (test_gaussian.GaussianBlurDefenseTests.test_presets_match_numpy_reference_including_boundaries) ... ok
+test_sigma_validation (test_gaussian.GaussianBlurDefenseTests.test_sigma_validation) ... ok
+test_batch_items_are_independent_and_input_is_unchanged (test_jpeg.JPEGDefenseTests.test_batch_items_are_independent_and_input_is_unchanged) ... ok
+test_cuda_preserves_device_and_matches_cpu (test_jpeg.JPEGDefenseTests.test_cuda_preserves_device_and_matches_cpu) ... skipped 'CUDA is not available'
+test_default_quality_and_callable_alias (test_jpeg.JPEGDefenseTests.test_default_quality_and_callable_alias) ... ok
+test_expanded_batch_with_zero_strides (test_jpeg.JPEGDefenseTests.test_expanded_batch_with_zero_strides) ... ok
+test_grad_enabled_input_is_accepted_without_fake_gradient (test_jpeg.JPEGDefenseTests.test_grad_enabled_input_is_accepted_without_fake_gradient) ... ok
+test_invalid_pixel_values (test_jpeg.JPEGDefenseTests.test_invalid_pixel_values) ... ok
+test_invalid_shapes (test_jpeg.JPEGDefenseTests.test_invalid_shapes) ... ok
+test_invalid_types_and_dtypes (test_jpeg.JPEGDefenseTests.test_invalid_types_and_dtypes) ... ok
+test_low_precision_quantization_promotes_before_multiplication (test_jpeg.JPEGDefenseTests.test_low_precision_quantization_promotes_before_multiplication) ... ok
+test_noncontiguous_inputs (test_jpeg.JPEGDefenseTests.test_noncontiguous_inputs) ... ok
+test_quality_validation (test_jpeg.JPEGDefenseTests.test_quality_validation) ... ok
+test_quantization_endpoints_halfsteps_and_float64_precision (test_jpeg.JPEGDefenseTests.test_quantization_endpoints_halfsteps_and_float64_precision) ... ok
+test_required_qualities_match_independent_pil_reference (test_jpeg.JPEGDefenseTests.test_required_qualities_match_independent_pil_reference) ... ok
+test_sparse_layout_is_rejected_before_pixel_operations (test_jpeg.JPEGDefenseTests.test_sparse_layout_is_rejected_before_pixel_operations) ... ok
+test_supported_dtypes_preserve_contract (test_jpeg.JPEGDefenseTests.test_supported_dtypes_preserve_contract) ... ok
+test_tiny_odd_and_nonsquare_images (test_jpeg.JPEGDefenseTests.test_tiny_odd_and_nonsquare_images) ... ok
+test_boundary_mismatch_raises (test_losses.TestLabelMasking.test_boundary_mismatch_raises) ... ok
+test_only_scored_tokens_are_labelled (test_losses.TestLabelMasking.test_only_scored_tokens_are_labelled) ... ok
+test_prompt_matches_eval_wrapper (test_losses.TestLabelMasking.test_prompt_matches_eval_wrapper) ... ok
+test_ascent_raises_objective (test_losses.TestLosses.test_ascent_raises_objective) ... ok
+test_gradient_matches_finite_difference (test_losses.TestLosses.test_gradient_matches_finite_difference) ... ok
+test_grid_mismatch_raises (test_losses.TestLosses.test_grid_mismatch_raises) ... ok
+test_invalid_arguments (test_losses.TestLosses.test_invalid_arguments) ... ok
+test_model_inputs (test_losses.TestLosses.test_model_inputs) ... ok
+test_no_grad_state_leaks (test_losses.TestLosses.test_no_grad_state_leaks) ... ok
+test_placeholder_count_mismatch_raises (test_losses.TestLosses.test_placeholder_count_mismatch_raises) ... ok
+test_return_types_and_gradient (test_losses.TestLosses.test_return_types_and_gradient) ... ok
+test_sign_convention_and_scored_tokens (test_losses.TestLosses.test_sign_convention_and_scored_tokens) ... ok
+test_training_mode_and_checkpointing (test_losses.TestLosses.test_training_mode_and_checkpointing) ... ok
+test_training_mode_restored_on_error (test_losses.TestLosses.test_training_mode_restored_on_error) ... ok
+test_works_inside_no_grad (test_losses.TestLosses.test_works_inside_no_grad) ... ok
+setUpClass (test_losses.TestLossesGPU) ... skipped 'needs CUDA'
+test_empty_answers (test_losses.TestMostCommonAnswer.test_empty_answers) ... ok
+test_lone_article_is_dropped (test_losses.TestMostCommonAnswer.test_lone_article_is_dropped) ... ok
+test_matches_scorer_normalization (test_losses.TestMostCommonAnswer.test_matches_scorer_normalization) ... ok
+test_mode (test_losses.TestMostCommonAnswer.test_mode) ... ok
+test_normalization_merges_variants (test_losses.TestMostCommonAnswer.test_normalization_merges_variants) ... ok
+test_numbers_and_punctuation (test_losses.TestMostCommonAnswer.test_numbers_and_punctuation) ... ok
+test_tie_takes_first_occurrence (test_losses.TestMostCommonAnswer.test_tie_takes_first_occurrence) ... ok
+test_empty_prediction_falls_back_to_human_answer (test_losses.TestUntargetedLabel.test_empty_prediction_falls_back_to_human_answer) ... ok
+test_generates_in_eval_and_restores_mode (test_losses.TestUntargetedLabel.test_generates_in_eval_and_restores_mode) ... ok
+test_label_works_as_loss_answer (test_losses.TestUntargetedLabel.test_label_works_as_loss_answer) ... ok
+test_mode_restored_on_error (test_losses.TestUntargetedLabel.test_mode_restored_on_error) ... ok
+test_returns_raw_clean_prediction (test_losses.TestUntargetedLabel.test_returns_raw_clean_prediction) ... ok
+test_strips_surrounding_whitespace (test_losses.TestUntargetedLabel.test_strips_surrounding_whitespace) ... ok
+test_greedy_new_tokens_only_stripped (test_models.AnswerTests.test_greedy_new_tokens_only_stripped) ... ok
+test_refuses_train_mode (test_models.AnswerTests.test_refuses_train_mode) ... ok
+test_model_dispatch_forwards_both_revision_pins (test_models.CheckpointPinTests.test_model_dispatch_forwards_both_revision_pins) ... ok
+test_mutable_refs_resolve_to_snapshot_commits_and_pins_need_no_lookup (test_models.CheckpointPinTests.test_mutable_refs_resolve_to_snapshot_commits_and_pins_need_no_lookup) ... ok
+test_canonical_pil_is_unchanged (test_models.ImagePreparationTests.test_canonical_pil_is_unchanged) ... ok
+test_crop_matches_independent_reference (test_models.ImagePreparationTests.test_crop_matches_independent_reference) ... ok
+test_pil_shortest_side_resize_and_center_crop (test_models.ImagePreparationTests.test_pil_shortest_side_resize_and_center_crop) ... ok
+test_tensor_contract_errors (test_models.ImagePreparationTests.test_tensor_contract_errors) ... ok
+test_tensor_passes_through_without_8bit_round_trip (test_models.ImagePreparationTests.test_tensor_passes_through_without_8bit_round_trip) ... ok
+test_llava_skip_list_protects_vision_side_only (test_models.PromptAndRegistryTests.test_llava_skip_list_protects_vision_side_only) ... ok
+test_registry_names (test_models.PromptAndRegistryTests.test_registry_names) ... ok
+test_shared_instruction (test_models.PromptAndRegistryTests.test_shared_instruction) ... ok
+test_budget_survives_the_png_round_trip (test_pgd.TestPGDSteps.test_budget_survives_the_png_round_trip) ... ok
+test_constant_gradient_saturates_at_eps_from_any_start (test_pgd.TestPGDSteps.test_constant_gradient_saturates_at_eps_from_any_start) ... ok
+test_eps_zero_returns_copy_without_model_call (test_pgd.TestPGDSteps.test_eps_zero_returns_copy_without_model_call) ... ok
+test_one_logged_loss_per_step (test_pgd.TestPGDSteps.test_one_logged_loss_per_step) ... ok
+test_output_contract_and_no_mutation (test_pgd.TestPGDSteps.test_output_contract_and_no_mutation) ... ok
+test_projects_after_every_step (test_pgd.TestPGDSteps.test_projects_after_every_step) ... ok
+test_raises_objective_in_both_modes (test_pgd.TestPGDWithStubModel.test_raises_objective_in_both_modes) ... ok
+test_clipped_to_pixel_range (test_pgd.TestRandomStart.test_clipped_to_pixel_range) ... ok
+test_depends_only_on_the_seed (test_pgd.TestRandomStart.test_depends_only_on_the_seed) ... ok
+test_first_gradient_is_taken_at_the_start (test_pgd.TestRandomStart.test_first_gradient_is_taken_at_the_start) ... ok
+test_spread_over_the_eps_ball (test_pgd.TestRandomStart.test_spread_over_the_eps_ball) ... ok
+test_config (test_pgd.TestSchedule.test_config) ... ok
+test_default_steps_and_alpha (test_pgd.TestSchedule.test_default_steps_and_alpha) ... ok
+test_only_a_non_default_alpha_changes_the_name (test_pgd.TestSchedule.test_only_a_non_default_alpha_changes_the_name) ... ok
+test_parameter_validation (test_pgd.TestSchedule.test_parameter_validation) ... ok
+test_leaves_out_other_conditions (test_plot_asr.PlotASRTests.test_leaves_out_other_conditions) ... ok
+test_main_writes_the_plot_next_to_the_summary (test_plot_asr.PlotASRTests.test_main_writes_the_plot_next_to_the_summary) ... ok
+test_one_sorted_line_per_attack (test_plot_asr.PlotASRTests.test_one_sorted_line_per_attack) ... ok
+test_refuses_a_summary_with_nothing_to_plot (test_plot_asr.PlotASRTests.test_refuses_a_summary_with_nothing_to_plot) ... ok
+test_refuses_points_from_two_models (test_plot_asr.PlotASRTests.test_refuses_points_from_two_models) ... ok
+test_refuses_two_runs_for_one_point (test_plot_asr.PlotASRTests.test_refuses_two_runs_for_one_point) ... ok
+test_refuses_unfinished_or_mismatched_runs (test_plot_asr.PlotASRTests.test_refuses_unfinished_or_mismatched_runs) ... ok
+test_returns_the_model_for_the_title (test_plot_asr.PlotASRTests.test_returns_the_model_for_the_title) ... ok
+test_canonicalize_matches_llava_pil_processor (test_preprocess.TestHFEquivalence.test_canonicalize_matches_llava_pil_processor) ... ok
+test_matches_hf_processor (test_preprocess.TestHFEquivalence.test_matches_hf_processor) ... ok
+test_bad_size_raises (test_preprocess.TestPreprocess.test_bad_size_raises) ... ok
+test_batch_equals_singles (test_preprocess.TestPreprocess.test_batch_equals_singles) ... ok
+test_canonicalize (test_preprocess.TestPreprocess.test_canonicalize) ... ok
+test_canonicalize_does_not_resample_canonical_size (test_preprocess.TestPreprocess.test_canonicalize_does_not_resample_canonical_size) ... ok
+test_canonicalize_shortest_side_then_center_crop (test_preprocess.TestPreprocess.test_canonicalize_shortest_side_then_center_crop) ... ok
+test_canonicalize_truncates_long_side (test_preprocess.TestPreprocess.test_canonicalize_truncates_long_side) ... ok
+test_check_linf_units (test_preprocess.TestPreprocess.test_check_linf_units) ... ok
+test_gradients_clip (test_preprocess.TestPreprocess.test_gradients_clip) ... ok
+test_gradients_qwen (test_preprocess.TestPreprocess.test_gradients_qwen) ... ok
+test_integer_input_is_rejected (test_preprocess.TestPreprocess.test_integer_input_is_rejected) ... ok
+test_low_precision_normalizes_in_float32_with_gradient (test_preprocess.TestPreprocess.test_low_precision_normalizes_in_float32_with_gradient) ... ok
+test_png_roundtrip_keeps_linf_budget (test_preprocess.TestPreprocess.test_png_roundtrip_keeps_linf_budget) ... ok
+test_png_roundtrip_lossless (test_preprocess.TestPreprocess.test_png_roundtrip_lossless) ... ok
+test_qwen_matches_numpy_reference (test_preprocess.TestPreprocess.test_qwen_matches_numpy_reference) ... ok
+test_wrapper_uses_canonicalize (test_preprocess.TestWrapperAgreement.test_wrapper_uses_canonicalize) ... ok
+test_adversarial_runs_do_not_need_clean_images (test_qwen7b.Qwen7BTests.test_adversarial_runs_do_not_need_clean_images) ... ok
+test_build_defense_returns_effective_params_and_rejects_bad_params (test_qwen7b.Qwen7BTests.test_build_defense_returns_effective_params_and_rejects_bad_params) ... ok
+test_clean_runs_reject_nonzero_eps_or_steps (test_qwen7b.Qwen7BTests.test_clean_runs_reject_nonzero_eps_or_steps) ... ok
+test_cli_requires_output_and_defaults_to_five_repetitions (test_qwen7b.Qwen7BTests.test_cli_requires_output_and_defaults_to_five_repetitions) ... ok
+test_default_seed_pairs_with_clean_baseline_in_analyze_costs (test_qwen7b.Qwen7BTests.test_default_seed_pairs_with_clean_baseline_in_analyze_costs) ... ok
+test_evaluate_subset_clean_defense_transfer_and_4bit_end_to_end (test_qwen7b.Qwen7BTests.test_evaluate_subset_clean_defense_transfer_and_4bit_end_to_end) ... ok
+test_models_are_registered (test_qwen7b.Qwen7BTests.test_models_are_registered) ... ok
+test_output_is_appended_per_row_and_resumable (test_qwen7b.Qwen7BTests.test_output_is_appended_per_row_and_resumable) ... ok
+test_qwen_skip_list_protects_vision_side_only (test_qwen7b.Qwen7BTests.test_qwen_skip_list_protects_vision_side_only) ... [transformers] Model config: bos_token_id must be `None` or an integer within the vocabulary (between 0 and 127), got 151643. This may result in unexpected behavior.
+[transformers] Model config: eos_token_id must be `None` or an integer within the vocabulary (between 0 and 127), got 151645. This may result in unexpected behavior.
+ok
+test_random_resize_pad_draw_is_fixed_per_example (test_qwen7b.Qwen7BTests.test_random_resize_pad_draw_is_fixed_per_example) ... ok
+test_random_resize_pad_target_size_must_match_model_input (test_qwen7b.Qwen7BTests.test_random_resize_pad_target_size_must_match_model_input) ... ok
+test_resume_rejects_ids_outside_the_split (test_qwen7b.Qwen7BTests.test_resume_rejects_ids_outside_the_split) ... ok
+test_target_rejected_on_clean_runs_and_bad_repetitions (test_qwen7b.Qwen7BTests.test_target_rejected_on_clean_runs_and_bad_repetitions) ... ok
+test_336_target_size_and_padding_value (test_random_resize_pad.RandomResizePadDefenseTests.test_336_target_size_and_padding_value) ... ok
+test_parameter_and_input_validation (test_random_resize_pad.RandomResizePadDefenseTests.test_parameter_and_input_validation) ... ok
+test_retains_real_gradients_for_eot (test_random_resize_pad.RandomResizePadDefenseTests.test_retains_real_gradients_for_eot) ... ok
+test_seedability_and_reproducibility (test_random_resize_pad.RandomResizePadDefenseTests.test_seedability_and_reproducibility) ... ok
+test_shared_interface_shape_dtype_and_range (test_random_resize_pad.RandomResizePadDefenseTests.test_shared_interface_shape_dtype_and_range) ... ok
+test_supported_dtypes_and_noncontiguous_inputs (test_random_resize_pad.RandomResizePadDefenseTests.test_supported_dtypes_and_noncontiguous_inputs) ... ok
+test_bim_rows_and_loss_log (test_run_attack.RunAttackTests.test_bim_rows_and_loss_log) ... ok
+test_eps_zero_reproduces_the_clean_answers (test_run_attack.RunAttackTests.test_eps_zero_reproduces_the_clean_answers) ... ok
+test_fresh_run_discards_old_losses (test_run_attack.RunAttackTests.test_fresh_run_discards_old_losses) ... ok
+test_output_aggregates (test_run_attack.RunAttackTests.test_output_aggregates) ... ok
+test_parse_args_attack_flags (test_run_attack.RunAttackTests.test_parse_args_attack_flags) ... ok
+test_parse_args_eps_range (test_run_attack.RunAttackTests.test_parse_args_eps_range) ... ok
+test_parse_args_pgd_flags_and_seed (test_run_attack.RunAttackTests.test_parse_args_pgd_flags_and_seed) ... ok
+test_pgd_resume_reproduces_the_images (test_run_attack.RunAttackTests.test_pgd_resume_reproduces_the_images) ... ok
+test_pgd_rows_and_loss_log (test_run_attack.RunAttackTests.test_pgd_rows_and_loss_log) ... ok
+test_resume_and_refuse_other_runs (test_run_attack.RunAttackTests.test_resume_and_refuse_other_runs) ... ok
+test_rows_and_labels_in_both_modes (test_run_attack.RunAttackTests.test_rows_and_labels_in_both_modes) ... ok
+test_scores_saved_png_and_rejects_over_budget (test_run_attack.RunAttackTests.test_scores_saved_png_and_rejects_over_budget) ... ok
+test_adaptive_creates_per_defense_artifacts (test_runner.TestRunner.test_adaptive_creates_per_defense_artifacts) ... ok
+test_carriage_return_inside_complete_corrupt_row_preserves_progress (test_runner.TestRunner.test_carriage_return_inside_complete_corrupt_row_preserves_progress) ... ok
+test_carriage_return_whitespace_does_not_split_a_valid_record (test_runner.TestRunner.test_carriage_return_whitespace_does_not_split_a_valid_record) ... ok
+test_clean_run_rejects_target_success_measurement (test_runner.TestRunner.test_clean_run_rejects_target_success_measurement) ... ok
+test_duplicate_ids_empty_dataset_and_unbound_results_rejected (test_runner.TestRunner.test_duplicate_ids_empty_dataset_and_unbound_results_rejected) ... ok
+test_each_row_is_flushed_before_its_fsync (test_runner.TestRunner.test_each_row_is_flushed_before_its_fsync) ... ok
+test_invalid_backend_scores_do_not_append (test_runner.TestRunner.test_invalid_backend_scores_do_not_append) ... ok
+test_lock_rejects_second_writer (test_runner.TestRunner.test_lock_rejects_second_writer) ... ok
+test_malformed_complete_result_objects_are_rejected (test_runner.TestRunner.test_malformed_complete_result_objects_are_rejected) ... ok
+test_missing_sidecar_regenerates_interrupted_cache (test_runner.TestRunner.test_missing_sidecar_regenerates_interrupted_cache) ... ok
+test_nonadaptive_reuses_saved_pixels_and_writes_schema (test_runner.TestRunner.test_nonadaptive_reuses_saved_pixels_and_writes_schema) ... ok
+test_partial_resume_rejects_numerically_equal_config_edits (test_runner.TestRunner.test_partial_resume_rejects_numerically_equal_config_edits) ... ok
+test_partial_utf8_final_append_is_recovered_but_complete_bad_utf8_is_not (test_runner.TestRunner.test_partial_utf8_final_append_is_recovered_but_complete_bad_utf8_is_not) ... ok
+test_real_png_is_reloaded_before_inference (test_runner.TestRunner.test_real_png_is_reloaded_before_inference) ... ok
+test_recovers_only_partial_final_line (test_runner.TestRunner.test_recovers_only_partial_final_line) ... ok
+test_rejects_changed_provenance_target_seed_subset_and_content (test_runner.TestRunner.test_rejects_changed_provenance_target_seed_subset_and_content) ... ok
+test_rejects_corrupt_cached_png_before_resume_prediction (test_runner.TestRunner.test_rejects_corrupt_cached_png_before_resume_prediction) ... ok
+test_rejects_duplicate_wrong_or_invalid_complete_rows (test_runner.TestRunner.test_rejects_duplicate_wrong_or_invalid_complete_rows) ... ok
+test_restart_preserves_rows_seed_and_artifact (test_runner.TestRunner.test_restart_preserves_rows_seed_and_artifact) ... ok
+test_resume_backfills_targets_in_legacy_rows (test_runner.TestRunner.test_resume_backfills_targets_in_legacy_rows) ... ok
+test_resume_rejects_boolean_numeric_aliases_and_nonstring_metadata (test_runner.TestRunner.test_resume_rejects_boolean_numeric_aliases_and_nonstring_metadata) ... ok
+test_seed_is_stable_under_ordering_and_changes_with_run_seed (test_runner.TestRunner.test_seed_is_stable_under_ordering_and_changes_with_run_seed) ... ok
+test_strict_config_and_clean_semantics (test_runner.TestRunner.test_strict_config_and_clean_semantics) ... ok
+test_targeted_rows_exclude_already_on_target_clean_answers (test_runner.TestRunner.test_targeted_rows_exclude_already_on_target_clean_answers) ... ok
+test_timer_excludes_loading_warmup_presync_and_scoring (test_runner.TestRunner.test_timer_excludes_loading_warmup_presync_and_scoring) ... ok
+test_warmup_and_runner_version_are_part_of_identity (test_runner.TestRunner.test_warmup_and_runner_version_are_part_of_identity) ... ok
+test_warmup_runs_once_per_condition_and_excludes_score (test_runner.TestRunner.test_warmup_runs_once_per_condition_and_excludes_score) ... ok
+test_yaml_cli_runs_and_resumes_with_explicit_backend (test_runner.TestRunner.test_yaml_cli_runs_and_resumes_with_explicit_backend) ... ok
+test_eot_and_adaptive_defense_multipliers (test_runner.TestRuntime.test_eot_and_adaptive_defense_multipliers) ... ok
+test_invalid_measurements (test_runner.TestRuntime.test_invalid_measurements) ... ok
+test_real_clip_vit_base_patch16_embed (test_surrogates.DownloadGatedTest.test_real_clip_vit_base_patch16_embed) ... skipped 'downloads real weights; set RUN_DOWNLOAD_TESTS=1 to run'
+test_embed_gradient_reaches_pixels (test_surrogates.HFTinyContractTests.test_embed_gradient_reaches_pixels) ... ok
+test_embed_shape_and_unit_norm (test_surrogates.HFTinyContractTests.test_embed_shape_and_unit_norm) ... ok
+test_parameters_are_frozen (test_surrogates.HFTinyContractTests.test_parameters_are_frozen) ... ok
+test_patch_features_match_hidden_states_minus_two (test_surrogates.HFTinyContractTests.test_patch_features_match_hidden_states_minus_two) ... ok
+test_patch_features_shape_drops_cls (test_surrogates.HFTinyContractTests.test_patch_features_shape_drops_cls) ... ok
+test_patch_gradient_reaches_pixels (test_surrogates.HFTinyContractTests.test_patch_gradient_reaches_pixels) ... ok
+test_rejects_out_of_range_and_bad_shape (test_surrogates.HFTinyContractTests.test_rejects_out_of_range_and_bad_shape) ... ok
+test_embed_gradient_reaches_pixels (test_surrogates.OpenCLIPTinyContractTests.test_embed_gradient_reaches_pixels) ... ok
+test_embed_matches_encode_image (test_surrogates.OpenCLIPTinyContractTests.test_embed_matches_encode_image) ... ok
+test_embed_shape_and_unit_norm (test_surrogates.OpenCLIPTinyContractTests.test_embed_shape_and_unit_norm) ... ok
+test_parameters_are_frozen (test_surrogates.OpenCLIPTinyContractTests.test_parameters_are_frozen) ... ok
+test_patch_features_are_the_last_block_input (test_surrogates.OpenCLIPTinyContractTests.test_patch_features_are_the_last_block_input) ... ok
+test_patch_features_shape_drops_cls (test_surrogates.OpenCLIPTinyContractTests.test_patch_features_shape_drops_cls) ... ok
+test_patch_gradient_reaches_pixels (test_surrogates.OpenCLIPTinyContractTests.test_patch_gradient_reaches_pixels) ... ok
+test_rejects_out_of_range_and_bad_shape (test_surrogates.OpenCLIPTinyContractTests.test_rejects_out_of_range_and_bad_shape) ... ok
+test_matches_target_wrapper_at_336 (test_surrogates.PreprocessTests.test_matches_target_wrapper_at_336) ... ok
+test_normalized_range_matches_spec_constants (test_surrogates.PreprocessTests.test_normalized_range_matches_spec_constants) ... ok
+test_overshoot_is_clamped_before_normalization (test_surrogates.PreprocessTests.test_overshoot_is_clamped_before_normalization) ... ok
+test_only_the_llava_tower_is_gray_box (test_surrogates.RegistryTests.test_only_the_llava_tower_is_gray_box) ... ok
+test_open_clip_tag_is_laion_l14 (test_surrogates.RegistryTests.test_open_clip_tag_is_laion_l14) ... ok
+test_registry_names_threat_models_and_sizes (test_surrogates.RegistryTests.test_registry_names_threat_models_and_sizes) ... ok
+test_unknown_name_raises_without_loading (test_surrogates.RegistryTests.test_unknown_name_raises_without_loading) ... ok
+test_resize_gradcheck_float64 (test_surrogates.ResizeTests.test_resize_gradcheck_float64) ... ok
+test_resize_gradient_is_nonzero (test_surrogates.ResizeTests.test_resize_gradient_is_nonzero) ... ok
+test_resize_shape_and_dtype (test_surrogates.ResizeTests.test_resize_shape_and_dtype) ... ok
+test_same_size_is_identity (test_surrogates.ResizeTests.test_same_size_is_identity) ... ok
+test_bad_images_features_and_broken_gradients (test_targeted_ensemble.TargetedTests.test_bad_images_features_and_broken_gradients) ... ok
+test_batch_and_broadcast_targets (test_targeted_ensemble.TargetedTests.test_batch_and_broadcast_targets) ... ok
+test_dtypes_and_noncontiguous_images (test_targeted_ensemble.TargetedTests.test_dtypes_and_noncontiguous_images) ... ok
+test_image_encoder_cannot_collapse_batch (test_targeted_ensemble.TargetedTests.test_image_encoder_cannot_collapse_batch) ... ok
+test_invalid_configuration (test_targeted_ensemble.TargetedTests.test_invalid_configuration) ... ok
+test_no_input_target_parameter_or_grad_mutations (test_targeted_ensemble.TargetedTests.test_no_input_target_parameter_or_grad_mutations) ... ok
+test_png_reprojects_rounding_and_rejects_impossible_budget (test_targeted_ensemble.TargetedTests.test_png_reprojects_rounding_and_rejects_impossible_budget) ... ok
+test_png_returns_decoded_pixels_when_quantization_changes_them (test_targeted_ensemble.TargetedTests.test_png_returns_decoded_pixels_when_quantization_changes_them) ... ok
+test_png_round_trip_preserves_budget_and_exact_saved_pixels (test_targeted_ensemble.TargetedTests.test_png_round_trip_preserves_budget_and_exact_saved_pixels) ... ok
+test_png_uses_valid_levels_near_off_grid_float64_bounds (test_targeted_ensemble.TargetedTests.test_png_uses_valid_levels_near_off_grid_float64_bounds) ... ok
+test_projection_and_pixel_bounds_at_every_encoder_call (test_targeted_ensemble.TargetedTests.test_projection_and_pixel_bounds_at_every_encoder_call) ... ok
+test_step_averages_both_surrogate_gradients (test_targeted_ensemble.TargetedTests.test_step_averages_both_surrogate_gradients) ... ok
+test_target_similarity_increases_in_each_encoder_space (test_targeted_ensemble.TargetedTests.test_target_similarity_increases_in_each_encoder_space) ... ok
+test_zero_budget_returns_independent_unchanged_copy (test_targeted_ensemble.TargetedTests.test_zero_budget_returns_independent_unchanged_copy) ... ok
+test_changed_executed_weights_reject_resume_before_metadata_rewrite (test_targeted_ensemble_runner.GenerationTests.test_changed_executed_weights_reject_resume_before_metadata_rewrite) ... Prepared configs/smoke.yaml: 1 examples x 1 defense conditions
+Run: python scripts/run_experiment.py --config configs/smoke.yaml --output-dir artifacts/issue24/smoke/run
+Generation timings: artifacts/issue24/smoke/generation_timings.jsonl
+Prepared configs/llava.yaml: 1 examples x 1 defense conditions
+Run: python scripts/run_experiment.py --config configs/llava.yaml --output-dir artifacts/issue24/llava/run
+Generation timings: artifacts/issue24/llava/generation_timings.jsonl
+Prepared configs/smoke.yaml: 1 examples x 1 defense conditions
+Run: python scripts/run_experiment.py --config configs/smoke.yaml --output-dir artifacts/issue24/smoke/run
+Generation timings: artifacts/issue24/smoke/generation_timings.jsonl
+Prepared configs/smoke.yaml: 1 examples x 2 defense conditions
+Run: python scripts/run_experiment.py --config configs/smoke.yaml --output-dir artifacts/issue24/smoke/run
+Generation timings: artifacts/issue24/smoke/generation_timings.jsonl
+Prepared configs/smoke.yaml: 1 examples x 2 defense conditions
+Run: python scripts/run_experiment.py --config configs/smoke.yaml --output-dir artifacts/issue24/smoke/run
+Generation timings: artifacts/issue24/smoke/generation_timings.jsonl
+Prepared configs/smoke.yaml: 1 examples x 1 defense conditions
+Run: python scripts/run_experiment.py --config configs/smoke.yaml --output-dir artifacts/issue24/smoke/run
+Generation timings: artifacts/issue24/smoke/generation_timings.jsonl
+Prepared configs/smoke.yaml: 1 examples x 1 defense conditions
+Run: python scripts/run_experiment.py --config configs/smoke.yaml --output-dir artifacts/issue24/smoke/run
+Generation timings: artifacts/issue24/smoke/generation_timings.jsonl
+Prepared configs/smoke.yaml: 1 examples x 1 defense conditions
+Run: python scripts/run_experiment.py --config configs/smoke.yaml --output-dir artifacts/issue24/smoke/run
+Generation timings: artifacts/issue24/smoke/generation_timings.jsonl
+Prepared configs/smoke.yaml: 1 examples x 1 defense conditions
+Run: python scripts/run_experiment.py --config configs/smoke.yaml --output-dir artifacts/issue24/smoke/run
+Generation timings: artifacts/issue24/smoke/generation_timings.jsonl
+Prepared configs/smoke.yaml: 1 examples x 1 defense conditions
+Run: python scripts/run_experiment.py --config configs/smoke.yaml --output-dir artifacts/issue24/smoke/run
+Generation timings: artifacts/issue24/smoke/generation_timings.jsonl
+{"id": 5, "eps": 2, "identity": "f13fbfc7c9fc36075a1d556df6870d9fb5b54d0d6ddc3dcc7b1ae014e671c900", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.008239536080509424, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmpdcyaj25b/artifacts/run/manifest.json
+ok
+test_changed_surrogate_weights_cannot_reuse_pngs (test_targeted_ensemble_runner.GenerationTests.test_changed_surrogate_weights_cannot_reuse_pngs) ... {"id": 5, "eps": 2, "identity": "7c1011200ad6b0ba4252df9af7bad3a9bea12f518f2192c880c92776c06d6b06", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.007886504055932164, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmp4dzpyeeh/artifacts/run/manifest.json
+ok
+test_evaluation_binds_vlm_revision_and_resumes_without_loading (test_targeted_ensemble_runner.GenerationTests.test_evaluation_binds_vlm_revision_and_resumes_without_loading) ... {"id": 5, "eps": 2, "identity": "7c1011200ad6b0ba4252df9af7bad3a9bea12f518f2192c880c92776c06d6b06", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.00785889697726816, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmph5yye61u/artifacts/run/manifest.json
+ok
+test_evaluation_identity_binds_both_model_and_processor_commits (test_targeted_ensemble_runner.GenerationTests.test_evaluation_identity_binds_both_model_and_processor_commits) ... {"id": 5, "eps": 2, "identity": "7c1011200ad6b0ba4252df9af7bad3a9bea12f518f2192c880c92776c06d6b06", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.007916569942608476, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmp8l_rznt7/artifacts/run/manifest.json
+ok
+test_missing_target_and_incompatible_identity_fail_clearly (test_targeted_ensemble_runner.GenerationTests.test_missing_target_and_incompatible_identity_fail_clearly) ... {"id": 5, "eps": 2, "identity": "7c1011200ad6b0ba4252df9af7bad3a9bea12f518f2192c880c92776c06d6b06", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.007783184992149472, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmpffoax4d5/artifacts/run/manifest.json
+ok
+test_relative_eval_config_survives_checkout_relocation (test_targeted_ensemble_runner.GenerationTests.test_relative_eval_config_survives_checkout_relocation) ... {"id": 5, "eps": 2, "identity": "7c1011200ad6b0ba4252df9af7bad3a9bea12f518f2192c880c92776c06d6b06", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.007850724970921874, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmpb8qb5kin/artifacts/run/manifest.json
+ok
+test_reloaded_png_budget_checked_even_with_matching_checksum (test_targeted_ensemble_runner.GenerationTests.test_reloaded_png_budget_checked_even_with_matching_checksum) ... {"id": 5, "eps": 2, "identity": "7c1011200ad6b0ba4252df9af7bad3a9bea12f518f2192c880c92776c06d6b06", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.007873094058595598, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmpeqg62hw3/artifacts/run/manifest.json
+ok
+test_selection_resume_unrelated_commit_and_changed_source_identity (test_targeted_ensemble_runner.GenerationTests.test_selection_resume_unrelated_commit_and_changed_source_identity) ... {"id": 5, "eps": 2, "identity": "7c1011200ad6b0ba4252df9af7bad3a9bea12f518f2192c880c92776c06d6b06", "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7", "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "linf_levels": 2.0, "generation_seconds": 0.007956626010127366, "peak_memory_bytes": 0}
+Completed 1 examples; manifest: /tmp/tmpxlxilnxc/artifacts/run/manifest.json
+{"id": 5, "eps": 2, "after": {"clip-vit-base-patch16": 0.6785385608673096, "open-clip-vit-l-14-laion2b": 0.6785385608673096}, "before": {"clip-vit-base-patch16": 0.6674171090126038, "open-clip-vit-l-14-laion2b": 0.6674171090126038}, "generation_seconds": 0.007956626010127366, "identity": "7c1011200ad6b0ba4252df9af7bad3a9bea12f518f2192c880c92776c06d6b06", "linf_levels": 2.0, "peak_memory_bytes": 0, "sha256": "ce27179e13052f9ffced069bbd95f5597033e2d8a614dd857d348396717380a7"}
+Completed 1 examples; manifest: /tmp/tmpxlxilnxc/artifacts/run/manifest.json
+ok
+test_git_and_optional_packages_are_not_required_for_metadata (test_targeted_ensemble_runner.ProvenanceTests.test_git_and_optional_packages_are_not_required_for_metadata) ... ok
+test_project_source_edits_change_identity_hashes (test_targeted_ensemble_runner.ProvenanceTests.test_project_source_edits_change_identity_hashes) ... ok
+test_shared_downloader_discards_corrupt_download (test_targeted_ensemble_runner.ProvenanceTests.test_shared_downloader_discards_corrupt_download) ... ok
+test_shared_downloader_uses_verified_atomic_image_publication (test_targeted_ensemble_runner.ProvenanceTests.test_shared_downloader_uses_verified_atomic_image_publication) ... ok
+test_study_results_scan_is_protected (test_targeted_ensemble_runner.ProvenanceTests.test_study_results_scan_is_protected) ... ok
+test_unexecuted_modules_do_not_invalidate_resume (test_targeted_ensemble_runner.ProvenanceTests.test_unexecuted_modules_do_not_invalidate_resume) ... ok
+test_weight_fingerprint_tracks_values_dtype_and_names (test_targeted_ensemble_runner.ProvenanceTests.test_weight_fingerprint_tracks_values_dtype_and_names) ... ok
+test_weight_hash_tracks_values_dtype_shape_and_bfloat16 (test_targeted_ensemble_runner.ProvenanceTests.test_weight_hash_tracks_values_dtype_shape_and_bfloat16) ... ok
+test_majority_answer_scores_best (test_vqa_metric.ManifestSanityTests.test_majority_answer_scores_best) ... ok
+test_article_inside_word_kept (test_vqa_metric.NormalizeAnswerTests.test_article_inside_word_kept) ... ok
+test_articles_removed (test_vqa_metric.NormalizeAnswerTests.test_articles_removed) ... ok
+test_collapses_whitespace (test_vqa_metric.NormalizeAnswerTests.test_collapses_whitespace) ... ok
+test_contractions (test_vqa_metric.NormalizeAnswerTests.test_contractions) ... ok
+test_decimal_kept (test_vqa_metric.NormalizeAnswerTests.test_decimal_kept) ... ok
+test_empty_string (test_vqa_metric.NormalizeAnswerTests.test_empty_string) ... ok
+test_hyphen_joins_words (test_vqa_metric.NormalizeAnswerTests.test_hyphen_joins_words) ... ok
+test_lowercase_and_strip (test_vqa_metric.NormalizeAnswerTests.test_lowercase_and_strip) ... ok
+test_number_words (test_vqa_metric.NormalizeAnswerTests.test_number_words) ... ok
+test_punctuation_next_to_space_removed (test_vqa_metric.NormalizeAnswerTests.test_punctuation_next_to_space_removed) ... ok
+test_question_mark (test_vqa_metric.NormalizeAnswerTests.test_question_mark) ... ok
+test_thousands_comma (test_vqa_metric.NormalizeAnswerTests.test_thousands_comma) ... ok
+test_trailing_period (test_vqa_metric.NormalizeAnswerTests.test_trailing_period) ... ok
+test_answers_are_normalized (test_vqa_metric.VQAAccuracyTests.test_answers_are_normalized) ... ok
+test_decimal_not_collapsed (test_vqa_metric.VQAAccuracyTests.test_decimal_not_collapsed) ... ok
+test_does_not_mutate_answers (test_vqa_metric.VQAAccuracyTests.test_does_not_mutate_answers) ... ok
+test_empty_answers_raises (test_vqa_metric.VQAAccuracyTests.test_empty_answers_raises) ... ok
+test_no_match (test_vqa_metric.VQAAccuracyTests.test_no_match) ... ok
+test_order_independent (test_vqa_metric.VQAAccuracyTests.test_order_independent) ... ok
+test_partial_matches_leave_one_out (test_vqa_metric.VQAAccuracyTests.test_partial_matches_leave_one_out) ... ok
+test_prediction_is_normalized (test_vqa_metric.VQAAccuracyTests.test_prediction_is_normalized) ... ok
+test_returns_python_float (test_vqa_metric.VQAAccuracyTests.test_returns_python_float) ... ok
+test_unanimous_match (test_vqa_metric.VQAAccuracyTests.test_unanimous_match) ... ok
+
+----------------------------------------------------------------------
+Ran 413 tests in 9.566s
+
+OK (skipped=6)

@@ -61,7 +61,7 @@ class VQAv2SubsetTests(unittest.TestCase):
         self.assertEqual(coco_val2014_filename(42), "COCO_val2014_000000000042.jpg")
         self.assertEqual(
             coco_val2014_url(42),
-            "http://images.cocodataset.org/val2014/COCO_val2014_000000000042.jpg",
+            "https://s3.amazonaws.com/images.cocodataset.org/val2014/COCO_val2014_000000000042.jpg",
         )
 
     def test_manifest_round_trip_and_loader_returns_image_question_answers(self):

@@ -1,0 +1,9 @@
+model,vision_encoder,attack,eps,steps,defense,defense_params,adaptive,seed,n_examples,accuracy,untargeted_asr,untargeted_asr_num,untargeted_asr_denom,baseline,correct_rule,targeted_asr,targeted_asr_num,targeted_asr_denom,targeted_excluded,median_latency_ms,mean_latency_ms
+llava-1.5-7b-4bit,clip-vit-l-336,none,0.0,0,none,{},False,0,10,0.860000,,,,,vqa_acc >= 1,,,,,578.770935,559.650377
+llava-1.5-7b-4bit,clip-vit-l-336,targeted_ensemble,0.00784313725490196,30,none,{},False,0,10,0.800000,0.000000,0,8,matched_defense,vqa_acc >= 1,0.000000,0,10,0,578.249355,564.620451
+llava-1.5-7b-4bit,clip-vit-l-336,targeted_ensemble,0.01568627450980392,30,none,{},False,0,10,0.830000,0.000000,0,8,matched_defense,vqa_acc >= 1,0.000000,0,10,0,578.526418,564.536122
+llava-1.5-7b-4bit,clip-vit-l-336,targeted_ensemble,0.03137254901960784,30,none,{},False,0,10,0.830000,0.000000,0,8,matched_defense,vqa_acc >= 1,0.000000,0,10,0,578.570603,564.896267
+qwen2.5-vl-3b,qwen2.5-vl,none,0.0,0,none,{},False,0,10,0.890000,,,,,vqa_acc >= 1,,,,,209.584719,217.244810
+qwen2.5-vl-3b,qwen2.5-vl,targeted_ensemble,0.00784313725490196,30,none,{},False,0,10,0.890000,0.000000,0,8,matched_defense,vqa_acc >= 1,0.000000,0,10,0,210.536739,217.809016
+qwen2.5-vl-3b,qwen2.5-vl,targeted_ensemble,0.01568627450980392,30,none,{},False,0,10,0.890000,0.000000,0,8,matched_defense,vqa_acc >= 1,0.000000,0,10,0,210.137874,217.552944
+qwen2.5-vl-3b,qwen2.5-vl,targeted_ensemble,0.03137254901960784,30,none,{},False,0,10,0.890000,0.000000,0,8,matched_defense,vqa_acc >= 1,0.000000,0,10,0,210.529014,217.967230

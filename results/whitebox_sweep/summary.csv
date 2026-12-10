@@ -1,0 +1,12 @@
+model,vision_encoder,attack,eps,steps,defense,defense_params,adaptive,seed,n_examples,accuracy,untargeted_asr,untargeted_asr_num,untargeted_asr_denom,baseline,correct_rule,targeted_asr,targeted_asr_num,targeted_asr_denom,targeted_excluded,median_latency_ms,mean_latency_ms
+qwen2.5-vl-3b,qwen2.5-vl,bim,0.00784313725490196,2,none,{},False,0,200,0.571000,0.456522,63,138,matched_defense,vqa_acc >= 1,,,,,350.084238,359.001338
+qwen2.5-vl-3b,qwen2.5-vl,bim,0.01568627450980392,5,none,{},False,0,200,0.445000,0.637681,88,138,matched_defense,vqa_acc >= 1,,,,,345.632772,359.074001
+qwen2.5-vl-3b,qwen2.5-vl,bim,0.03137254901960784,10,none,{},False,0,200,0.385000,0.724638,100,138,matched_defense,vqa_acc >= 1,,,,,349.935816,360.881804
+qwen2.5-vl-3b,qwen2.5-vl,fgsm,0.0,1,none,{},False,0,200,0.774000,0.000000,0,138,matched_defense,vqa_acc >= 1,,,,,208.490954,223.102773
+qwen2.5-vl-3b,qwen2.5-vl,fgsm,0.00784313725490196,1,none,{},False,0,200,0.670500,0.289855,40,138,matched_defense,vqa_acc >= 1,,,,,209.032189,224.717066
+qwen2.5-vl-3b,qwen2.5-vl,fgsm,0.01568627450980392,1,none,{},False,0,200,0.655000,0.318841,44,138,matched_defense,vqa_acc >= 1,,,,,209.049582,224.843843
+qwen2.5-vl-3b,qwen2.5-vl,fgsm,0.03137254901960784,1,none,{},False,0,200,0.640000,0.326087,45,138,matched_defense,vqa_acc >= 1,,,,,209.331848,222.709061
+qwen2.5-vl-3b,qwen2.5-vl,none,0.0,0,none,{},False,0,200,0.774000,,,,,vqa_acc >= 1,,,,,208.353675,224.921752
+qwen2.5-vl-3b,qwen2.5-vl,pgd,0.00784313725490196,20,none,{},False,0,200,0.415000,0.695652,96,138,matched_defense,vqa_acc >= 1,,,,,344.796059,356.928778
+qwen2.5-vl-3b,qwen2.5-vl,pgd,0.01568627450980392,20,none,{},False,0,200,0.364000,0.739130,102,138,matched_defense,vqa_acc >= 1,,,,,351.468400,363.304445
+qwen2.5-vl-3b,qwen2.5-vl,pgd,0.03137254901960784,20,none,{},False,0,200,0.316000,0.797101,110,138,matched_defense,vqa_acc >= 1,,,,,354.453915,364.177486

@@ -11,6 +11,7 @@ __pycache__/
 .ipynb_checkpoints/
 
 # Data and results
+artifacts/
 data/*
 results/*
 checkpoints/
@@ -43,3 +44,9 @@ hf_cache/
 !configs/.gitkeep
 !scripts/.gitkeep
 !notebooks/.gitkeep
+# White-box sweep rows, losses and plot (#18); adversarial PNGs stay local
+!results/whitebox_sweep/
+results/whitebox_sweep/images/
+# Issue #22 evidence keeps hashes and logs; PNGs stay local
+docs/evidence/**/*.png
+docs/evidence/**/.lock
