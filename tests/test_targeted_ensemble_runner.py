@@ -229,6 +229,42 @@ class GenerationTests(unittest.TestCase):
             self.assertIsNone(command.recorded_checkpoint(self.root / "missing", "qwen2.5-vl-3b"))
 
 
+    def test_resume_reuses_distinct_model_and_processor_pins(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
+                         eps=2, output=self.root / "artifacts/eval", revision="a" * 40,
+                         processor_revision="b" * 40)
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash="a" * 40)),
+                                  answer=lambda image, question: "cat")
+        hub = SimpleNamespace(hf_hub_download=Mock(side_effect=AssertionError("no Hub lookup")))
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.eval.ensemble_backend.ROOT", self.root), \
+             patch.dict("sys.modules", {"huggingface_hub": hub}), \
+             patch("src.models.load_model", return_value=wrapper) as loader, \
+             redirect_stdout(io.StringIO()):
+            command.evaluate(args)
+            (args.output / "results.jsonl").unlink()  # force pending work on resume
+            (args.output / "run.json").unlink()
+            command.evaluate(args)
+            args.revision = args.processor_revision = None
+            (args.output / "results.jsonl").unlink()
+            command.evaluate(args)
+        self.assertEqual(command.recorded_checkpoint(args.output, "qwen2.5-vl-3b"), ("a" * 40, "b" * 40))
+        for call in loader.call_args_list:
+            self.assertEqual(call.kwargs["revision"], "a" * 40)
+            self.assertEqual(call.kwargs["processor_revision"], "b" * 40)
+        hub.hf_hub_download.assert_not_called()
+
+    def test_concurrent_generate_into_one_directory_is_refused(self):
+        self.args.output.mkdir(parents=True, exist_ok=True)
+        import fcntl
+        with (self.args.output / ".lock").open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(RuntimeError, "another writer"):
+                command.generate(self.args)
+        self.assertFalse((self.args.output / "generation.json").exists())
+
+
 class ProvenanceTests(unittest.TestCase):
     def test_weight_hash_tracks_values_dtype_shape_and_bfloat16(self):
         model = torch.nn.Linear(2, 2, bias=False).to(dtype=torch.bfloat16)

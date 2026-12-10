@@ -21,7 +21,7 @@ from src.attacks.surrogates import REGISTRY, load_surrogate
 from src.attacks.targeted_ensemble import TargetedEnsembleAttack, image_targets, save_adversarial_png
 from src.eval.dataset import download_subset_images, load_subset_manifest
 from src.eval.ensemble_backend import EnsembleBackend, cached_revision, file_hash, validate_pixels
-from src.eval.runner import _atomic_json, canonical, digest, run
+from src.eval.runner import _atomic_json, _single_writer, canonical, digest, run
 from src.eval.vqa_metric import normalize_answer
 from src.models.preprocess import load_png, save_adv_png
 from src.models.base import prepare_image
@@ -135,6 +135,13 @@ def generate(args):
     if len(selected) != args.n:
         raise ValueError("not enough eligible examples")
     args.output.mkdir(parents=True, exist_ok=True)
+    # One generate per output directory: concurrent writers would share the
+    # fixed .tmp.png names and could leave PNGs that disagree with their hashes.
+    with _single_writer(args.output):
+        _generate_locked(args, target, selected)
+
+
+def _generate_locked(args, target, selected):
     # Bind resume to actual source bytes and implementation, not just IDs. An
     # edited source JPEG must never inherit diagnostics from a previous image.
     target_path = source_image(target, args.images_dir)
