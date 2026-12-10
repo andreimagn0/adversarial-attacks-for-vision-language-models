@@ -1,10 +1,13 @@
 """Aggregate per-example experiment JSONL files into a summary CSV.
 
-Usage (from repository root):
-    python3 scripts/aggregate.py results/ -o results/summary.csv
-    python3 scripts/aggregate.py results/clean.jsonl results/pgd.jsonl -o results/summary.csv
-    python3 scripts/aggregate.py results/ -o results/summary.csv \\
-        --seed-avg-output results/summary_seed_avg.csv
+Usage (from repository root), one run directory at a time:
+    python3 scripts/aggregate.py results/transfer/ -o results/transfer/summary.csv
+    python3 scripts/aggregate.py results/transfer/qwen2.5-vl-3b.jsonl -o qwen_transfer_summary.csv
+    python3 scripts/aggregate.py results/transfer/ -o results/transfer/summary.csv \\
+        --seed-avg-output results/transfer/summary_seed_avg.csv
+
+Different run directories repeat some clean conditions, so aggregating all of
+``results/`` together fails on duplicate rows.
 """
 
 from __future__ import annotations

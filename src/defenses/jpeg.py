@@ -25,6 +25,11 @@ class JPEGDefense:
     approximation. Adaptive attacks must supply BPDA separately.
     """
 
+    # Runner defense name (``defense`` field of result rows) and whether a
+    # gradient flows through defend(); detaching ones need BPDA (#27).
+    name = "jpeg"
+    differentiable = False
+
     def __init__(self, quality: int = 75) -> None:
         if isinstance(quality, bool) or not isinstance(quality, int):
             raise TypeError("quality must be an integer")

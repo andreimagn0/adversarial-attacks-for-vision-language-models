@@ -19,6 +19,11 @@ class BitDepthDefense:
     supply BPDA separately rather than assuming a useful gradient through round.
     """
 
+    # Runner defense name (``defense`` field of result rows) and whether a
+    # gradient flows through defend(); detaching ones need BPDA (#27).
+    name = "bit_depth"
+    differentiable = False
+
     def __init__(self, bits: int = 4) -> None:
         if isinstance(bits, bool) or not isinstance(bits, int):
             raise TypeError("bits must be a Python integer")

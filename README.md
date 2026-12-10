@@ -62,8 +62,12 @@ target. Qwen does not share LLaVA's CLIP vision tower. See
 [#13](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/13).
 
 Captioning, CTP backdoor experiments, and additional model variants are stretch
-work. A reduction from four defenses to two is a fallback if time requires it;
-no reduced set has been selected here.
+work; the CTP backdoor feasibility assessment
+([#25](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/25),
+**deferred to future work** for time) is recorded in
+[docs/ctp_backdoor_feasibility.md](docs/ctp_backdoor_feasibility.md). A reduction
+from four defenses to two is a fallback if time requires it; no reduced set has
+been selected here.
 
 The first additional variant is Qwen2.5-VL-7B-Instruct
 ([#26](https://github.com/andreimagn0/adversarial-attacks-for-vision-language-models/issues/26)),
@@ -354,19 +358,22 @@ all 14 required fields:
 | `latency_ms` | `float` | Per-example latency in milliseconds (`>= 0.0`) |
 | `seed` | `int` | Random seed for the run |
 
-Aggregate any set of JSONL files or directories into a single summary CSV:
+Aggregate the JSONL files of one run directory into a summary CSV:
 
 ```bash
-python3 scripts/aggregate.py results/ -o results/summary.csv
+python3 scripts/aggregate.py results/transfer/ -o results/transfer/summary.csv
 ```
+
+Aggregate each directory under `results/` on its own. Different runs repeat some
+clean conditions, and the aggregator rejects them together as duplicate rows.
 
 The summary CSV has one row per condition **per seed**. To also get one row
 per condition with metrics averaged across seeds (`<metric>_mean`,
 `<metric>_std`, plus `n_seeds` and `seeds`), add `--seed-avg-output`:
 
 ```bash
-python3 scripts/aggregate.py results/ -o results/summary.csv \
-    --seed-avg-output results/summary_seed_avg.csv
+python3 scripts/aggregate.py results/transfer/ -o results/transfer/summary.csv \
+    --seed-avg-output results/transfer/summary_seed_avg.csv
 ```
 
 No model accuracy, ASR, or experiment-runtime results are claimed here.

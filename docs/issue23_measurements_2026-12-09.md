@@ -46,6 +46,8 @@ Clean development accuracy: Qwen 83.6%; LLaVA 81.6%. These are separate from the
 
 `configs/selected_defense_settings_2026-12-09.json` freezes up to two settings per defense and model within a 3 percentage-point clean-accuracy loss budget. Eligible settings rank by lowest accuracy loss, then canonical parameter values. Latency does not drive selection. An eligible setting can remain unselected because two others rank ahead of it.
 
+Conditions run in sequential blocks (baseline first, then each setting), so slow drift between blocks lands in added latency. Treat differences of a few milliseconds as noise: for example, JPEG q75 adds 5.762 ms on Qwen but 3.445 ms on LLaVA for the same CPU operation, and Qwen's JPEG costs are not monotonic in quality (q50 3.280, q75 5.762, q90 4.083 ms).
+
 Gaussian sigma 1.5 exceeds the budget on both models (Qwen loses 8.0 pp; LLaVA loses 3.4 pp). LLaVA 4-bit quantization to 4 color bits loses 5.2 pp and is ineligible. Some settings improve Qwen development accuracy; this small development sample does not establish a population-level benefit.
 
 These are clean-cost and development-selection measurements only. Attack-defense robustness, adaptive comparisons, and held-out evaluation are later study work (#29/#30), not claims made by this ticket.
@@ -54,14 +56,26 @@ These are clean-cost and development-selection measurements only. Attack-defense
 
 Raw rows and report outputs: `docs/evidence/issue23/{qwen,llava}/`. The full frozen source/image/log archive is saved locally as `Final Project/M2 Completion/evidence/issue23/M2_Defense_Study_2026-12-09.zip` (ZIP CRC verified). All recorded source hashes, image hashes, paired IDs, report arithmetic and selected settings were independently checked from the archive.
 
-Qwen timed study: 615.22 seconds; peak allocated memory 7,609,345,024 bytes. LLaVA timed study: 1570.31 seconds; peak allocated memory 5,413,372,416 bytes. Workflow launched December 9 20:57:13 Pacific and finished 21:36:01 Pacific, including preparation and reporting.
+Qwen measurement loop wall time (warmups, timed calls, scoring and writes, excluding model load): 615.22 seconds; peak allocated memory 7,609,345,024 bytes. LLaVA measurement loop wall time: 1570.31 seconds; peak allocated memory 5,413,372,416 bytes. Workflow launched December 9 20:57:13 Pacific and finished 21:36:01 Pacific, including preparation and reporting.
 
 Run from the checkout root with the pinned revisions in each identity file:
 
 ```sh
-python -m scripts.run_clean_defense_study --model qwen2.5-vl-3b --split dev --n 50 --revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --processor-revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --output artifacts/issue23/dev/qwen
-python -m scripts.run_clean_defense_study --model llava-1.5-7b-4bit --split dev --n 50 --revision b234b804b114d9e37bb655e11cbbb5f5e971b7a9 --processor-revision b234b804b114d9e37bb655e11cbbb5f5e971b7a9 --output artifacts/issue23/dev/llava
+python -m scripts.run_clean_defense_study --model qwen2.5-vl-3b --split dev --n 50 --threads 4 --revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --processor-revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --output artifacts/issue23/dev/qwen
+python -m scripts.run_clean_defense_study --model llava-1.5-7b-4bit --split dev --n 50 --threads 4 --revision b234b804b114d9e37bb655e11cbbb5f5e971b7a9 --processor-revision b234b804b114d9e37bb655e11cbbb5f5e971b7a9 --output artifacts/issue23/dev/llava
 python scripts/report_defense_costs.py artifacts/issue23/dev/qwen/results.jsonl --settings artifacts/issue23/dev/qwen/expected_settings.json --output-dir artifacts/issue23/dev/qwen/report
 ```
+
+These runs executed source from the #22 branch before it was squash-merged: the recorded `source_sha256` values for `src/models/qwen.py` and `src/models/__init__.py` match commit f71f9c8, and `src/eval/dataset.py` matches 854e736. Changes since then are additive (7B loaders and stricter image downloads); the 3B loader moved into a shared helper with identical settings, and the LLaVA loader is unchanged.
+
+A rerun into an existing output directory reuses the model and processor commits in its `identity.json` for any `--revision`/`--processor-revision` that is omitted or a branch name, so resuming does not depend on the Hub's default branch. Pending work must run on the same GPU type and `--threads` as recorded in `hardware.json`.
+
+Held-out evaluation accepts only the frozen selection file, filtered to the model:
+
+```sh
+python -m scripts.run_clean_defense_study --model qwen2.5-vl-3b --split eval --n 200 --settings configs/selected_defense_settings_2026-12-09.json --revision 66285546d2b821cf421d4f5eb2576359d3770cd3 --output artifacts/issue23/eval/qwen
+```
+
+The original runs predate `hardware.json`, and neither `identity.json` nor `status.json` records `--threads`. The commands as originally documented did not pass it, which means the script default of 4; the commands above now pass it explicitly.
 
 Fresh source changes intentionally require a new output directory. The original completed runs remain frozen. Reproduction on newer hardware/software may change timings or predictions.

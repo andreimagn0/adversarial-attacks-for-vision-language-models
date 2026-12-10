@@ -9,13 +9,17 @@ as an 8-bit PNG and measures the cosine to the clean image on the *saved file*:
 
 The PNGs feed the transfer evaluation (#21). Load one surrogate per process (the
 memory budget is ~10 GB). Re-running skips images that already have a PNG and a
-log row; it stops if the log was written with another ``--steps`` or ``--seed``,
-because the PNG paths do not record them. Seeds are ``--seed + question_id``, so
-results do not depend on order.
+log row; it stops if the log holds rows of a requested variant written with another
+``--steps``, ``--seed`` or ``--copies``, because the PNG paths do not record them.
+``--variant both`` means pooled and patch; the spectral attack (#20) is asked for
+by name and runs 10 steps unless ``--steps`` says otherwise. ``--copies`` is for
+spectral only. Seeds are ``--seed + question_id``, so results do not depend on
+order.
 
 Usage (from the repo root, on a GPU session):
     uv run python -m scripts.run_embedding_attack --surrogate clip-vit-large-patch14-336 --split dev --n 10
     uv run python -m scripts.run_embedding_attack --surrogate clip-vit-base-patch16 --variant pooled --eps 8
+    uv run python -m scripts.run_embedding_attack --surrogate clip-vit-large-patch14-336 --variant spectral --split eval --eps 8
 Images are downloaded only with --download-images (the subset's COCO files).
 """
 
@@ -28,6 +32,8 @@ import torch
 
 from src.attacks.embedding_attack import (
     DEFAULT_STEPS,
+    SPECTRAL_COPIES,
+    SPECTRAL_STEPS,
     VARIANTS,
     append_log,
     craft_and_save,
@@ -37,14 +43,17 @@ from src.eval.dataset import download_subset_images, load_vqav2_subset
 from src.models.preprocess import canonicalize
 
 
-def resume_keys(log_path: Path, out_dir: Path, steps: int, seed: int, wanted: set) -> set:
+def resume_keys(
+    log_path: Path, out_dir: Path, steps: int, seed: int, wanted: set,
+    variants: tuple, copies: int,
+) -> set:
     """Keys ``(example_id, variant, eps_255)`` that are already done.
 
-    Raises ``ValueError`` if the log holds a row made with another ``steps`` or
-    base ``seed``, or two rows for one image: neither the key nor the PNG path
-    records those settings, so resuming would mix or overwrite runs. A row in
-    ``wanted`` whose PNG is gone is dropped from the log, so that recrafting the
-    image does not leave a duplicate.
+    Raises ``ValueError`` if the log holds a row of one of ``variants`` made with
+    another ``steps``, base ``seed`` or (spectral) ``copies``, or two rows for one
+    image: neither the key nor the PNG path records those settings, so resuming
+    would mix or overwrite runs. A row in ``wanted`` whose PNG is gone is dropped
+    from the log, so that recrafting the image does not leave a duplicate.
     """
     if not log_path.exists():
         return set()
@@ -54,11 +63,17 @@ def resume_keys(log_path: Path, out_dir: Path, steps: int, seed: int, wanted: se
         row = json.loads(line)
         key = (row["example_id"], row["variant"], row["eps_255"])
         base_seed = row["seed"] - int(row["example_id"])
-        if (row["steps"], base_seed) != (steps, seed):
-            raise ValueError(
-                f"{log_path} was made with --steps {row['steps']} --seed {base_seed}, "
-                f"not --steps {steps} --seed {seed}. Use another --out."
-            )
+        if row["variant"] in variants:
+            if (row["steps"], base_seed) != (steps, seed):
+                raise ValueError(
+                    f"{log_path} was made with --steps {row['steps']} --seed {base_seed}, "
+                    f"not --steps {steps} --seed {seed}. Use another --out."
+                )
+            if row["variant"] == "spectral" and row["copies"] != copies:
+                raise ValueError(
+                    f"{log_path} was made with --copies {row['copies']}, not {copies}. "
+                    "Use another --out."
+                )
         if key in seen:
             raise ValueError(
                 f"{log_path} has two rows for {key}. Keep only the last one, or use another --out."
@@ -79,9 +94,13 @@ def resume_keys(log_path: Path, out_dir: Path, steps: int, seed: int, wanted: se
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--surrogate", required=True, choices=sorted(REGISTRY))
-    parser.add_argument("--variant", choices=(*VARIANTS, "both"), default="both")
+    parser.add_argument("--variant", choices=(*VARIANTS, "both"), default="both",
+                        help="both = pooled and patch")
     parser.add_argument("--eps", type=float, nargs="+", default=[2, 4, 8], help="in 1/255 units")
-    parser.add_argument("--steps", type=int, default=DEFAULT_STEPS)
+    parser.add_argument("--steps", type=int, default=None,
+                        help=f"default {DEFAULT_STEPS}, or {SPECTRAL_STEPS} for spectral")
+    parser.add_argument("--copies", type=int, default=None,
+                        help=f"augmented images per step (spectral only), default {SPECTRAL_COPIES}")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--split", choices=("dev", "eval"), default="dev")
     parser.add_argument("--n", type=int, default=None, help="first N examples of the split")
@@ -91,20 +110,28 @@ def main() -> None:
     parser.add_argument("--out", default="results/embedding_attack")
     parser.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
+    if args.copies is not None and args.variant != "spectral":
+        parser.error("--copies applies to --variant spectral only")
 
     data = load_vqav2_subset(args.manifest, args.images_dir, split=args.split)
     indices = range(len(data) if args.n is None else min(args.n, len(data)))
     if args.download_images:
         download_subset_images([data.get_metadata(i) for i in indices], args.images_dir)
 
-    variants = VARIANTS if args.variant == "both" else (args.variant,)
+    variants = ("pooled", "patch") if args.variant == "both" else (args.variant,)
+    if args.steps is None:
+        args.steps = SPECTRAL_STEPS if args.variant == "spectral" else DEFAULT_STEPS
+    if args.copies is None:
+        args.copies = SPECTRAL_COPIES
     out_dir = Path(args.out)
     log_path = out_dir / args.surrogate / "attack_log.jsonl"
     wanted = {
         (str(data.get_metadata(i).question_id), variant, round(float(eps_255), 6))
         for i in indices for variant in variants for eps_255 in args.eps
     }
-    finished = resume_keys(log_path, out_dir, args.steps, args.seed, wanted)
+    finished = resume_keys(
+        log_path, out_dir, args.steps, args.seed, wanted, variants, args.copies
+    )
 
     if args.device.startswith("cuda"):
         torch.cuda.init()
@@ -126,19 +153,19 @@ def main() -> None:
                     continue
                 row = craft_and_save(
                     surrogate, x, out_dir, example_id, variant, eps_255 / 255,
-                    steps=args.steps, seed=args.seed + meta.question_id,
+                    steps=args.steps, seed=args.seed + meta.question_id, copies=args.copies,
                 )
                 append_log(log_path, row)
                 rows.append(row)
         print(f"  {example_id}: done ({len(rows)} new images so far)")
 
-    print(f"\nnew images: {len(rows)} (skipped {len(finished)} already done); log {log_path}")
+    print(f"\nnew images: {len(rows)} (skipped {len(finished & wanted)} already done); log {log_path}")
     for variant in variants:
         for eps_255 in args.eps:
             group = [r for r in rows if r["variant"] == variant and r["eps_255"] == round(float(eps_255), 6)]
             if group:
                 cos = [r["cos_png"] for r in group]
-                print(f"  {variant:6} eps {eps_255:g}/255: n={len(group)}, cosine on PNG "
+                print(f"  {variant:8} eps {eps_255:g}/255: n={len(group)}, cosine on PNG "
                       f"mean {statistics.fmean(cos):.4f} (min {min(cos):.4f}, max {max(cos):.4f}), "
                       f"random noise mean {statistics.fmean(r['cos_noise'] for r in group):.4f}, "
                       f"{statistics.median(r['seconds'] for r in group):.2f} s/image")

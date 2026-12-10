@@ -10,7 +10,7 @@ import shutil
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PIL import Image
 import torch
@@ -195,6 +195,158 @@ class GenerationTests(unittest.TestCase):
             self.assertEqual(loader.call_count, 1)
 
 
+    def test_resume_without_revision_reuses_recorded_pin_offline(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
+                         eps=2, output=self.root / "artifacts/eval", revision=None,
+                         processor_revision=None)
+        pinned = "a" * 40
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash=pinned)),
+                                  answer=lambda image, question: "cat")
+        snapshot = lambda commit: f"/cache/models--qwen/snapshots/{commit}/config.json"
+        hub = SimpleNamespace(hf_hub_download=Mock(return_value=snapshot(pinned)))
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.eval.ensemble_backend.ROOT", self.root), \
+             patch.dict("sys.modules", {"huggingface_hub": hub}), \
+             patch("src.models.load_model", return_value=wrapper) as loader, \
+             redirect_stdout(io.StringIO()):
+            command.evaluate(args)
+            self.assertEqual(hub.hf_hub_download.call_count, 1)
+            loader.assert_called_once_with("qwen2.5-vl-3b", device="cpu", seed=0,
+                revision=pinned, processor_revision=pinned)
+            # The Hub's default branch moves on; a plain rerun must still resume.
+            hub.hf_hub_download.reset_mock(return_value=True)
+            hub.hf_hub_download.return_value = snapshot("c" * 40)
+            command.evaluate(args)
+            hub.hf_hub_download.assert_not_called()
+            self.assertEqual(loader.call_count, 1)
+            # An explicit pin still wins, and a different one is a new run.
+            args.revision = "c" * 40
+            with self.assertRaisesRegex(ValueError, "identity changed"):
+                command.evaluate(args)
+            args.revision = None
+            self.assertIsNone(command.recorded_checkpoint(args.output, "llava-1.5-7b-4bit"))
+            self.assertIsNone(command.recorded_checkpoint(self.root / "missing", "qwen2.5-vl-3b"))
+
+
+    def test_resume_reuses_distinct_model_and_processor_pins(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
+                         eps=2, output=self.root / "artifacts/eval", revision="a" * 40,
+                         processor_revision="b" * 40)
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash="a" * 40)),
+                                  answer=lambda image, question: "cat")
+        hub = SimpleNamespace(hf_hub_download=Mock(side_effect=AssertionError("no Hub lookup")))
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.eval.ensemble_backend.ROOT", self.root), \
+             patch.dict("sys.modules", {"huggingface_hub": hub}), \
+             patch("src.models.load_model", return_value=wrapper) as loader, \
+             redirect_stdout(io.StringIO()):
+            command.evaluate(args)
+            (args.output / "results.jsonl").unlink()  # force pending work on resume
+            (args.output / "run.json").unlink()
+            command.evaluate(args)
+            args.revision = args.processor_revision = None
+            (args.output / "results.jsonl").unlink()
+            command.evaluate(args)
+        self.assertEqual(command.recorded_checkpoint(args.output, "qwen2.5-vl-3b"), ("a" * 40, "b" * 40))
+        for call in loader.call_args_list:
+            self.assertEqual(call.kwargs["revision"], "a" * 40)
+            self.assertEqual(call.kwargs["processor_revision"], "b" * 40)
+        hub.hf_hub_download.assert_not_called()
+
+    def test_concurrent_generate_into_one_directory_is_refused(self):
+        self.args.output.mkdir(parents=True, exist_ok=True)
+        import fcntl
+        with (self.args.output / ".lock").open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(RuntimeError, "another writer"):
+                command.generate(self.args)
+        self.assertFalse((self.args.output / "generation.json").exists())
+
+
+    def test_model_json_survives_a_crash_after_the_last_row(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
+                         eps=2, output=self.root / "artifacts/eval", revision="a" * 40,
+                         processor_revision="b" * 40)
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash="a" * 40)),
+                                  answer=lambda image, question: "cat")
+        real_atomic_json = command._atomic_json
+        def crash_on_model_json(path, value):
+            if Path(path).name.startswith("model.json"):
+                raise KeyboardInterrupt  # killed after results.jsonl is complete
+            real_atomic_json(path, value)
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.eval.ensemble_backend.ROOT", self.root), \
+             patch("src.models.load_model", return_value=wrapper) as loader, \
+             redirect_stdout(io.StringIO()):
+            with patch.object(command, "_atomic_json", crash_on_model_json), \
+                 self.assertRaises(KeyboardInterrupt):
+                command.evaluate(args)
+            self.assertFalse((args.output / "model.json").exists())
+            command.evaluate(args)  # completed resume: no load, but metadata is written
+        self.assertEqual(loader.call_count, 1)
+        model = json.loads((args.output / "model.json").read_text())
+        self.assertEqual(model["checkpoint"]["processor_revision"], "b" * 40)
+        self.assertIsNone(model["resolved_revision"])
+
+    def test_resume_repeating_only_processor_revision_keeps_model_pin(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
+                         eps=2, output=self.root / "artifacts/eval", revision=None,
+                         processor_revision="b" * 40)
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash="a" * 40)),
+                                  answer=lambda image, question: "cat")
+        snapshot = lambda commit: f"/cache/models--qwen/snapshots/{commit}/config.json"
+        hub = SimpleNamespace(hf_hub_download=Mock(return_value=snapshot("a" * 40)))
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.eval.ensemble_backend.ROOT", self.root), \
+             patch.dict("sys.modules", {"huggingface_hub": hub}), \
+             patch("src.models.load_model", return_value=wrapper), \
+             redirect_stdout(io.StringIO()):
+            command.evaluate(args)
+            hub.hf_hub_download.reset_mock(return_value=True)
+            hub.hf_hub_download.return_value = snapshot("c" * 40)  # main moved on
+            command.evaluate(args)
+            hub.hf_hub_download.assert_not_called()
+            # A different explicit model pin is a different run, never the old processor.
+            args.revision = "c" * 40
+            args.processor_revision = None
+            with self.assertRaisesRegex(ValueError, "identity changed"):
+                command.evaluate(args)
+
+
+    def test_repeated_branch_refs_resume_with_recorded_commits(self):
+        command.generate(self.args)
+        args = Namespace(manifest=self.args.output / "manifest.json", model="qwen2.5-vl-3b",
+                         eps=2, output=self.root / "artifacts/eval", revision="main",
+                         processor_revision="main")
+        wrapper = SimpleNamespace(model_id="fixture", model=SimpleNamespace(config=SimpleNamespace(_commit_hash="a" * 40)),
+                                  answer=lambda image, question: "cat")
+        snapshot = lambda commit: f"/cache/models--qwen/snapshots/{commit}/config.json"
+        hub = SimpleNamespace(hf_hub_download=Mock(return_value=snapshot("a" * 40)))
+        with patch.object(command, "ROOT", self.root), \
+             patch("src.eval.ensemble_backend.ROOT", self.root), \
+             patch.dict("sys.modules", {"huggingface_hub": hub}), \
+             patch("src.models.load_model", return_value=wrapper), \
+             redirect_stdout(io.StringIO()) as output:
+            command.evaluate(args)
+            hub.hf_hub_download.reset_mock(return_value=True)
+            hub.hf_hub_download.return_value = snapshot("c" * 40)  # main moved on
+            command.evaluate(args)  # the identical command resumes
+            hub.hf_hub_download.assert_not_called()
+        self.assertIn("recorded model commit " + "a" * 40, output.getvalue())
+
+    def test_publish_once_never_replaces_and_cleans_up(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.json"
+            self.assertTrue(command.publish_once(path, {"first": 1}))
+            self.assertFalse(command.publish_once(path, {"second": 2}))
+            self.assertEqual(json.loads(path.read_text()), {"first": 1})
+            self.assertEqual([p.name for p in Path(directory).iterdir()], ["model.json"])
+
+
 class ProvenanceTests(unittest.TestCase):
     def test_weight_hash_tracks_values_dtype_shape_and_bfloat16(self):
         model = torch.nn.Linear(2, 2, bias=False).to(dtype=torch.bfloat16)
@@ -263,7 +415,7 @@ class ProvenanceTests(unittest.TestCase):
             with patch("src.eval.dataset.urllib.request.urlopen", return_value=io.BytesIO(data.getvalue())) as request:
                 self.assertEqual(download_subset_images([example, example], directory), (1, 0))
             self.assertTrue(request.call_args.args[0].startswith("https://s3.amazonaws.com/"))
-            self.assertFalse((Path(directory) / "image.download").exists())
+            self.assertEqual(list(Path(directory).glob("*.download")), [])
             self.assertEqual(download_subset_images([example], directory), (0, 1))
 
 
@@ -274,6 +426,31 @@ class ProvenanceTests(unittest.TestCase):
                 with self.assertRaises(Exception):
                     download_subset_images([example], directory)
             self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_shared_downloader_rejects_truncated_jpeg(self):
+        data = io.BytesIO()
+        Image.new("RGB", (64, 64), "red").save(data, format="JPEG")
+        truncated = data.getvalue()[: len(data.getvalue()) // 2]
+        example = VQAExample(42, 1, "What?", ["red"] * 10, "dev", "image.jpg")
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("src.eval.dataset.urllib.request.urlopen", return_value=io.BytesIO(truncated)):
+                with self.assertRaises(OSError):
+                    download_subset_images([example], directory)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_shared_downloader_leaves_other_writers_temp_files_alone(self):
+        data = io.BytesIO()
+        Image.new("RGB", (2, 2), "red").save(data, format="JPEG")
+        example = VQAExample(42, 1, "What?", ["red"] * 10, "dev", "image.jpg")
+        with tempfile.TemporaryDirectory() as directory:
+            # Another process mid-download of the same image.
+            other = Path(directory) / "image.jpg.1.other.download"
+            other.write_bytes(b"partial")
+            with patch("src.eval.dataset.urllib.request.urlopen", return_value=io.BytesIO(data.getvalue())):
+                self.assertEqual(download_subset_images([example], directory), (1, 0))
+            self.assertEqual(other.read_bytes(), b"partial")
+            self.assertEqual(sorted(p.name for p in Path(directory).iterdir()),
+                             ["image.jpg", "image.jpg.1.other.download"])
 
 
 if __name__ == "__main__":

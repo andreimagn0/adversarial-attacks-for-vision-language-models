@@ -81,7 +81,7 @@ Loading weights:  76%|███████▋  | 153/200 [00:01<00:00, 80.94it/
 Loading weights:  84%|████████▍ | 168/200 [00:02<00:00, 91.77it/s]
 Loading weights:  92%|█████████▎| 185/200 [00:02<00:00, 86.81it/s]
 Loading weights: 100%|██████████| 200/200 [00:02<00:00, 86.80it/s]
-[transformers] [1mCLIPVisionModelWithProjection LOAD REPORT[0m from: openai/clip-vit-base-patch16
+[transformers] CLIPVisionModelWithProjection LOAD REPORT from: openai/clip-vit-base-patch16
 Key                                                          | Status     |  | 
 -------------------------------------------------------------+------------+--+-
 text_model.encoder.layers.{0...11}.self_attn.v_proj.weight   | UNEXPECTED |  | 
@@ -118,7 +118,7 @@ Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF
 
 Loading weights:   0%|          | 0/200 [00:00<?, ?it/s]
 Loading weights: 100%|██████████| 200/200 [00:00<00:00, 4277.37it/s]
-[transformers] [1mCLIPVisionModelWithProjection LOAD REPORT[0m from: openai/clip-vit-base-patch16
+[transformers] CLIPVisionModelWithProjection LOAD REPORT from: openai/clip-vit-base-patch16
 Key                                                          | Status     |  | 
 -------------------------------------------------------------+------------+--+-
 text_model.encoder.layers.{0...11}.layer_norm2.bias          | UNEXPECTED |  | 

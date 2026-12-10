@@ -25,6 +25,11 @@ class RandomResizePadDefense:
     is provided so it is reproducible without mutating global RNG state.
     """
 
+    # Runner defense name (``defense`` field of result rows) and whether a
+    # gradient flows through defend(); detaching ones need BPDA (#27).
+    name = "random_resize_pad"
+    differentiable = True
+
     def __init__(
         self,
         scale_range: Tuple[float, float] = (0.9, 1.1),

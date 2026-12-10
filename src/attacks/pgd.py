@@ -65,6 +65,7 @@ class PGD(Attack):
         steps: int = DEFAULT_STEPS,
         mode: str = "untargeted",
         seed: int = 0,
+        defense: Optional[Any] = None,
     ) -> None:
         if isinstance(seed, bool) or not isinstance(seed, int):
             raise ValueError(f"seed must be an integer, got {seed!r}")
@@ -73,7 +74,7 @@ class PGD(Attack):
             default_alpha = 2.5 * eps / steps
         super().__init__(
             vlm, eps=eps, alpha=default_alpha if alpha is None else alpha,
-            steps=steps, mode=mode,
+            steps=steps, mode=mode, defense=defense,
         )
         self.seed = seed
         if not math.isclose(self.alpha, default_alpha, rel_tol=0, abs_tol=1e-12):

@@ -1,4 +1,5 @@
 {
+  "selection_split": "dev",
   "max_drop_pp": 3.0,
   "keep": 2,
   "groups": [
