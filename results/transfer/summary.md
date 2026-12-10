@@ -17,8 +17,8 @@ ASR is the share of clean-correct examples (`vqa_acc >= 1.0`) that become incorr
 attack has an effect of its own only where it does more damage than these.
 
 `steps` counts optimizer steps, not compute. Each spectral step averages the gradient over
-20 spectrum-transformed copies (the #20 default; the rows do not record it), so the
-forward/backward passes per image are: pooled 30, spectral 200.
+several spectrum-transformed copies (20, the #20 default, assumed where the attack logs were not read),
+so the forward/backward passes per image are: pooled 30, spectral 200.
 The variants are not compared at equal compute.
 
 ## Paired tests

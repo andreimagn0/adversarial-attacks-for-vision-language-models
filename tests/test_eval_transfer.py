@@ -43,7 +43,7 @@ class Fixture:
             Image.new("RGB", (336, 336), (128, 128, 128)).save(self.images / ex.image_filename)
 
     def attack(self, question_id, eps_255, *, surrogate=SHARED, variant="pooled",
-               shift_255=None, seed=0, steps=30):
+               shift_255=None, seed=0, steps=30, copies=None):
         """Write a PNG shifted from the clean image by ``shift_255`` and log it."""
         shift = eps_255 if shift_255 is None else shift_255
         relative = f"{surrogate}/{variant}/eps{eps_255:g}/{question_id}.png"
@@ -52,6 +52,8 @@ class Fixture:
         save_adv_png(torch.full((3, 336, 336), (128 + shift) / 255), path)
         row = {"example_id": str(question_id), "surrogate": surrogate, "variant": variant,
                "eps_255": float(eps_255), "steps": steps, "seed": seed + question_id, "png": relative}
+        if copies is not None:
+            row["copies"] = copies
         log = self.attacks / surrogate / "attack_log.jsonl"
         with log.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(row) + "\n")
@@ -282,8 +284,33 @@ class PairedTestTests(TempCase):
                     red_unless_brighter, load_image=self.fx.load_image,
                     model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
         table = et.summarize(self.fx.out)
-        self.assertIn("forward/backward passes per image are: pooled 30, spectral 200.", table)
+        self.assertIn("passes per image are: pooled 30, spectral 200.", table)
+        self.assertIn("assumed where the attack logs were not read", table)
         self.assertIn(f"| {LLAVA} | 8/255 | pooled ({SHARED}) | spectral ({SHARED}) | 2 | 0 | 0 | 1.000 |", table)
+
+    def test_compute_note_uses_the_logged_copies(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8)
+            self.fx.attack(q, 8, variant="spectral", steps=10, copies=5)
+        et.evaluate(self.fx.items(), red_unless_brighter, load_image=self.fx.load_image,
+                    model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
+        table = et.summarize(self.fx.out, self.fx.attacks)
+        self.assertIn("passes per image are: pooled 30, spectral 50.", table)
+        self.assertIn("as recorded in the attack logs", table)
+
+    def test_pairs_use_the_clean_run_of_their_seed(self):
+        a = (LLAVA, f"embed_pooled@{SHARED}", 8 / 255, 30, 0)
+        b = (LLAVA, et.NOISE, 8 / 255, 0, 0)
+        correct = {a: {"1": False, "2": False}, b: {"1": True, "2": True}}
+        # Seed 1's clean run got both images wrong; seed 0's (the match) got both right.
+        clean = {(LLAVA, 0): {"1": True, "2": True}, (LLAVA, 1): {"1": False, "2": False}}
+        text = "\n".join(et.paired_test_lines(clean, correct))
+        self.assertIn(f"| pooled ({SHARED}) | random noise | 2 | 2 | 0 | 0.500 |", text)
+        # Neither condition's seed has a clean run and there are two to choose from.
+        moved = {(LLAVA, 3): clean[(LLAVA, 0)], (LLAVA, 4): clean[(LLAVA, 1)]}
+        text = "\n".join(et.paired_test_lines(moved, correct))
+        self.assertIn("1 pair(s) left out", text)
+        self.assertNotIn("| random noise |", text)
 
 
 class MainTests(TempCase):

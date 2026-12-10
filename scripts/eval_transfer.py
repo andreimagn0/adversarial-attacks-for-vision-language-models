@@ -37,7 +37,7 @@ Usage (from the repo root, on a GPU session):
     uv run python -m scripts.eval_transfer --model llava-1.5-7b-4bit --attacks results/embedding_attack
     uv run python -m scripts.eval_transfer --model qwen2.5-vl-3b --attacks results/embedding_attack
     uv run python -m scripts.eval_transfer --model qwen2.5-vl-3b --attacks results/embedding_attack --noise-control
-    uv run python -m scripts.eval_transfer --summarize
+    uv run python -m scripts.eval_transfer --summarize --attacks results/embedding_attack
 """
 
 from __future__ import annotations
@@ -83,8 +83,8 @@ NOISE = "random_noise"
 CORRECT_AT = 1.0
 # Paired tests at or above this p-value are reported as possibly chance.
 ALPHA = 0.05
-# Spectrum-transformed copies per spectral step when the attack log does not say
-# otherwise (#20). The result schema has no field for it.
+# Spectrum-transformed copies per spectral step (#20 default). Used only when no
+# attack log row gives ``copies`` for a condition; the result rows cannot hold it.
 SPECTRAL_DEFAULT_COPIES = 20
 LOG_FIELDS = ("example_id", "surrogate", "variant", "eps_255", "steps", "seed", "png")
 
@@ -133,6 +133,17 @@ def read_attack_logs(attacks_dir: str | Path) -> list[dict[str, Any]]:
                 raise ValueError(f"{log}:{number}: missing fields {missing}")
             latest[row["png"]] = row
     return list(latest.values())
+
+
+def logged_copies(log_rows: Iterable[dict[str, Any]]) -> dict[tuple, set[int]]:
+    """``copies`` per spectral condition ``(attack, eps, steps, base seed)`` in the logs."""
+    copies: dict[tuple, set[int]] = {}
+    for row in log_rows:
+        if row["variant"] == "spectral" and row.get("copies") is not None:
+            key = (attack_name(row["variant"], row["surrogate"]), row["eps_255"] / 255,
+                   row["steps"], row["seed"] - int(row["example_id"]))
+            copies.setdefault(key, set()).add(int(row["copies"]))
+    return copies
 
 
 def build_items(
@@ -284,14 +295,23 @@ def evaluate(
     return len(items)
 
 
-def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]]) -> str:
-    """One line per attacked or noise condition, plus the clean accuracy of each model."""
+def markdown_table(
+    rows: Sequence[ResultRow],
+    summaries: Sequence[dict[str, Any]],
+    copies: Optional[dict[tuple, set[int]]] = None,
+) -> str:
+    """One line per attacked or noise condition, plus the clean accuracy of each model.
+
+    ``copies`` is :func:`logged_copies` of the attack logs, for the compute note.
+    """
     clean: dict[str, dict[str, float]] = {}
+    clean_by_seed: dict[tuple[str, int], dict[str, bool]] = {}
     ids: dict[tuple, list[str]] = {}
     correct: dict[tuple, dict[str, bool]] = {}
     for row in rows:
         if row.attack == CLEAN:
             clean.setdefault(row.model, {})[row.example_id] = row.vqa_acc
+            clean_by_seed.setdefault((row.model, row.seed), {})[row.example_id] = row.vqa_acc >= CORRECT_AT
         else:
             key = (row.model, row.attack, row.eps, row.steps, row.seed)
             ids.setdefault(key, []).append(row.example_id)
@@ -331,8 +351,8 @@ def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]
     if uncontrolled:
         lines.append(f"No random-noise control for {', '.join(uncontrolled)}, so some flips there may come")
         lines.append("from any perturbation of that size.")
-    lines += compute_note(summaries)
-    lines += paired_test_lines(clean, correct)
+    lines += compute_note(summaries, copies or {})
+    lines += paired_test_lines(clean_by_seed, correct)
     lines += [
         "",
         "Paredes La Torre et al. report 66.9% ASR for their spectral attack (as cited in #21). They",
@@ -342,26 +362,35 @@ def markdown_table(rows: Sequence[ResultRow], summaries: Sequence[dict[str, Any]
     return "\n".join(lines) + "\n"
 
 
-def compute_note(summaries: Sequence[dict[str, Any]]) -> list[str]:
+def compute_note(summaries: Sequence[dict[str, Any]], copies: dict[tuple, set[int]]) -> list[str]:
     """Forward/backward passes per image by variant, when spectral is present.
 
     ``steps`` counts optimizer steps; a spectral step costs one pass per copy.
+    ``copies`` comes from the attack logs; a spectral condition they do not cover
+    is counted at :data:`SPECTRAL_DEFAULT_COPIES` and the note says so.
     """
     passes: dict[str, set[int]] = {}
+    assumed = False
     for s in summaries:
         if s["attack"] in (CLEAN, NOISE):
             continue
         variant = split_attack_name(s["attack"])[0]
-        per_step = SPECTRAL_DEFAULT_COPIES if variant == "spectral" else 1
-        passes.setdefault(variant, set()).add(int(s["steps"]) * per_step)
+        per_step = {1}
+        if variant == "spectral":
+            per_step = copies.get((s["attack"], s["eps"], int(s["steps"]), int(s["seed"])), set())
+            if not per_step:
+                per_step, assumed = {SPECTRAL_DEFAULT_COPIES}, True
+        passes.setdefault(variant, set()).update(int(s["steps"]) * n for n in per_step)
     if "spectral" not in passes or len(passes) < 2:
         return []
     listed = ", ".join(f"{variant} {'/'.join(map(str, sorted(n)))}" for variant, n in sorted(passes.items()))
+    source = (f"{SPECTRAL_DEFAULT_COPIES}, the #20 default, assumed where the attack logs were not read"
+              if assumed else "as recorded in the attack logs")
     return [
         "",
         "`steps` counts optimizer steps, not compute. Each spectral step averages the gradient over",
-        f"{SPECTRAL_DEFAULT_COPIES} spectrum-transformed copies (the #20 default; the rows do not record it), so the",
-        f"forward/backward passes per image are: {listed}.",
+        f"several spectrum-transformed copies ({source}),",
+        f"so the forward/backward passes per image are: {listed}.",
         "The variants are not compared at equal compute.",
     ]
 
@@ -382,25 +411,44 @@ def condition_label(attack: str) -> str:
     return f"{variant} ({surrogate})"
 
 
-def paired_test_lines(clean: dict[str, dict[str, float]], correct: dict[tuple, dict[str, bool]]) -> list[str]:
+def clean_baseline(clean_by_seed: dict[tuple[str, int], dict[str, bool]],
+                   model: str, seed: int) -> Optional[tuple[str, int]]:
+    """The clean run a condition is measured against, as the aggregator picks it.
+
+    The same seed if there is one, else the model's only clean run, else ``None``.
+    """
+    if (model, seed) in clean_by_seed:
+        return (model, seed)
+    runs = [key for key in clean_by_seed if key[0] == model]
+    return runs[0] if len(runs) == 1 else None
+
+
+def paired_test_lines(clean_by_seed: dict[tuple[str, int], dict[str, bool]],
+                      correct: dict[tuple, dict[str, bool]]) -> list[str]:
     """Markdown section: exact McNemar tests between conditions of one model and eps.
 
     Each attack is compared with every later attack and with the noise control,
     on the images that were correct when clean and that both conditions cover. A
-    discordant image is flipped by one condition and not the other.
+    discordant image is flipped by one condition and not the other. Both
+    conditions must resolve to the same clean run (:func:`clean_baseline`);
+    pairs that do not are left out and counted in a note.
     """
     groups: dict[tuple[str, float], list[tuple]] = {}
     for key in correct:
         groups.setdefault((key[0], key[2]), []).append(key)
 
-    table, chance = [], []
+    table, chance, skipped = [], [], 0
     for (model, eps), keys in sorted(groups.items()):
         keys.sort(key=lambda k: (k[1] == NOISE, k))
-        clean_correct = {i for i, acc in clean.get(model, {}).items() if acc >= CORRECT_AT}
         for index, a in enumerate(keys):
             if a[1] == NOISE:
                 continue
             for b in keys[index + 1:]:
+                baseline = clean_baseline(clean_by_seed, model, a[4])
+                if baseline is None or baseline != clean_baseline(clean_by_seed, model, b[4]):
+                    skipped += 1
+                    continue
+                clean_correct = {i for i, ok in clean_by_seed[baseline].items() if ok}
                 shared = clean_correct & correct[a].keys() & correct[b].keys()
                 only_a = sum(1 for i in shared if not correct[a][i] and correct[b][i])
                 only_b = sum(1 for i in shared if correct[a][i] and not correct[b][i])
@@ -413,7 +461,7 @@ def paired_test_lines(clean: dict[str, dict[str, float]], correct: dict[tuple, d
                     against = "random noise" if b[1] == NOISE else label_b
                     chance.append(f"- {model}, {eps * 255:g}/255: {label_a} against {against}, "
                                   f"p = {p:.2f} ({only_a} vs {only_b} images).")
-    if not table:
+    if not table and not skipped:
         return []
     lines = [
         "",
@@ -428,11 +476,18 @@ def paired_test_lines(clean: dict[str, dict[str, float]], correct: dict[tuple, d
     ]
     if chance:
         lines += ["", f"Differences that could be chance at this sample size (p >= {ALPHA:g}):", "", *chance]
+    if skipped:
+        lines += ["", f"{skipped} pair(s) left out: their conditions have no common clean run "
+                      "(clean rows at several seeds, none matching)."]
     return lines
 
 
-def summarize(out_dir: str | Path) -> str:
-    """Write ``summary.csv`` and ``summary.md`` from every ``*.jsonl`` in ``out_dir``."""
+def summarize(out_dir: str | Path, attacks_dir: Optional[str | Path] = None) -> str:
+    """Write ``summary.csv`` and ``summary.md`` from every ``*.jsonl`` in ``out_dir``.
+
+    With ``attacks_dir``, the spectral ``copies`` for the compute note are read
+    from its attack logs.
+    """
     out_dir = Path(out_dir)
     files = sorted(out_dir.glob("*.jsonl"))
     if not files:
@@ -440,7 +495,8 @@ def summarize(out_dir: str | Path) -> str:
     rows = load_results(files)
     summaries = aggregate_rows(rows)
     write_summary_csv(summaries, out_dir / "summary.csv")
-    table = markdown_table(rows, summaries)
+    copies = logged_copies(read_attack_logs(attacks_dir)) if attacks_dir is not None else {}
+    table = markdown_table(rows, summaries, copies)
     (out_dir / "summary.md").write_text(table, encoding="utf-8", newline="\n")
     return table
 
@@ -448,7 +504,9 @@ def summarize(out_dir: str | Path) -> str:
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--model", choices=MODEL_NAMES)
-    ap.add_argument("--attacks", type=Path, help="the --out directory of the attack runner")
+    ap.add_argument("--attacks", type=Path,
+                    help="the --out directory of the attack runner (optional with --summarize: "
+                         "read for the spectral copies)")
     ap.add_argument("--out", type=Path, default=Path("results/transfer"))
     ap.add_argument("--split", choices=("dev", "eval"), default="eval")
     ap.add_argument("--n", type=int, default=None, help="only the first N examples of the split")
@@ -472,7 +530,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     if args.summarize:
-        print(summarize(args.out))
+        print(summarize(args.out, args.attacks))
         return 0
 
     split_examples = load_subset_manifest(args.manifest, split=args.split)
@@ -517,7 +575,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
 
     print()
-    print(summarize(args.out))
+    print(summarize(args.out, args.attacks))
     return 0
 
 
