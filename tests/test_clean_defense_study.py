@@ -1,5 +1,7 @@
 from argparse import Namespace
+from contextlib import redirect_stdout
 import copy
+import io
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -80,6 +82,78 @@ class CleanStudyTests(unittest.TestCase):
         args.settings = None
         with self.assertRaisesRegex(ValueError, "frozen"):
             study.run_study(args)
+
+
+    def fake_resolver(self, model, *, revision=None, processor_revision=None):
+        """Hub stand-in: branch refs resolve to the current head, commits pass through."""
+        head = self.head
+        model_revision = revision if study.is_commit(revision) else head
+        processor = (processor_revision if study.is_commit(processor_revision)
+                     else head if processor_revision else model_revision)
+        self.lookups += [ref for ref in (revision, processor_revision) if ref and not study.is_commit(ref)]
+        if revision is None:
+            self.lookups.append(None)
+        return {"model_id": "fixture", "revision": model_revision, "processor_revision": processor}
+
+    def test_resume_after_default_branch_moves_reuses_recorded_commits(self):
+        self.head, self.lookups = "a" * 40, []
+        self.resolver.side_effect = self.fake_resolver
+        results = self.args.output / "results.jsonl"
+        study.run_study(self.args)
+        lines = results.read_text().splitlines(keepends=True)
+        results.write_text("".join(lines[:3]))  # interrupted partway through
+        self.head, self.lookups = "c" * 40, []  # main moved on
+        self.assertEqual(study.run_study(self.args), 3)
+        self.assertEqual(self.lookups, [])
+        for ref in ("main", None):
+            args = copy.copy(self.args)
+            args.revision, args.processor_revision = "main", ref
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(study.run_study(args), 0)
+        self.assertEqual(self.lookups, [])
+        self.assertEqual(self.loader.call_args.kwargs["revision"], "a" * 40)
+        args = copy.copy(self.args)
+        args.revision = "c" * 40  # an explicit different commit is a different study
+        with self.assertRaisesRegex(ValueError, "identity changed"):
+            study.run_study(args)
+
+    def test_pending_resume_on_other_hardware_or_threads_is_refused(self):
+        study.run_study(self.args)
+        results = self.args.output / "results.jsonl"
+        results.write_text("".join(results.read_text().splitlines(keepends=True)[:3]))
+        args = copy.copy(self.args)
+        args.threads = 8
+        with self.assertRaisesRegex(ValueError, "hardware or thread count changed"):
+            study.run_study(args)
+        args.threads = self.args.threads
+        with patch.object(study.torch.cuda, "is_available", return_value=True), \
+             patch.object(study.torch.cuda, "get_device_name", return_value="Other GPU"):
+            with self.assertRaisesRegex(ValueError, "hardware or thread count changed"):
+                study.run_study(args)
+        self.assertEqual(study.run_study(self.args), 3)
+        self.assertEqual(study.run_study(args), 0)  # complete: nothing to time, no check needed
+
+    def test_eval_takes_only_this_models_frozen_selection(self):
+        frozen = {"selection_split": "dev", "groups": [
+            {"model": "qwen2.5-vl-3b", "vision_encoder": "qwen2.5-vl", "defense": "jpeg",
+             "settings": [{"quality": 75}]},
+            {"model": "llava-1.5-7b-4bit", "vision_encoder": "clip-vit-l-336", "defense": "gaussian_blur",
+             "settings": [{"sigma": 1.5}]}]}
+        path = self.root / "frozen.json"
+        path.write_text(json.dumps(frozen))
+        self.assertEqual(study.load_settings(path, "qwen2.5-vl-3b", "eval"),
+                         [{"defense": "jpeg", "defense_params": {"quality": 75}}])
+        with self.assertRaisesRegex(ValueError, "frozen"):
+            study.load_settings(self.args.settings, "qwen2.5-vl-3b", "eval")
+        path.write_text(json.dumps({**frozen, "selection_split": "eval"}))
+        with self.assertRaisesRegex(ValueError, "development selection"):
+            study.load_settings(path, "qwen2.5-vl-3b", "eval")
+        committed = study.ROOT / "configs/selected_defense_settings_2026-12-09.json"
+        for model in study.ENCODERS:
+            settings = study.load_settings(committed, model, "eval")
+            self.assertTrue(settings)
+            for setting in settings:
+                study.make_defense(setting, 0)
 
 
 if __name__ == "__main__":
