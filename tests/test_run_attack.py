@@ -219,6 +219,21 @@ class RunAttackTests(unittest.TestCase):
         attack = script.ATTACKS["pgd"](None, EPS, **script.attack_kwargs(args))
         self.assertEqual((attack.steps, attack.seed, attack.name), (50, 7, "pgd"))
 
+    def test_eps_zero_reproduces_the_clean_answers(self):
+        for attack in (FGSM, BIM, PGD):
+            with self.subTest(attack=attack.name):
+                self.run_all(self.vlm(), eps=0.0, attack=attack)
+                rows = load_results([self.out / f"{attack.name}_eps0.jsonl"])
+                self.assertEqual([r.prediction for r in rows], ["Cat"] * 3)
+        self.assertEqual(self.labels, [])  # no gradient steps at eps 0
+
+    def test_parse_args_eps_range(self):
+        self.assertEqual(script.parse_args(["--eps", "8", "0", "2"]).eps, [0, 2, 8])
+        for value in ("-1", "256"):
+            with self.subTest(value=value):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    script.parse_args(["--eps", value])
+
     def test_parse_args_attack_flags(self):
         args = script.parse_args(["--attack", "bim"])
         self.assertEqual(script.attack_kwargs(args), {})
