@@ -1,5 +1,6 @@
 # White-box attack x preprocessing defense grid for Issue #29 (Qwen2.5-VL-3B bf16).
-# Expanded and executed by scripts/run_whitebox_grid.py -> scripts/run_experiment.py.
+# Expanded and executed by scripts/run_whitebox_grid.py through src.eval.runner.run
+# (not loadable by scripts/run_experiment.py, which takes one runner config).
 
 model: qwen2.5-vl-3b
 vision_encoder: qwen2.5-vl
@@ -57,7 +58,8 @@ standard_attacks:
       - 0.03137254901960784
     params: {target: null}
 
-# Adaptive attacks (#27 BPDA, #28 EOT) at eps=8/255 only:
+# Adaptive attacks at eps=8/255 only, one runner config per family: BPDA (#27) for
+# jpeg/bit_depth, the real gradient for gaussian_blur, EOT (#28) for random_resize_pad.
 adaptive_attack:
   name: pgd
   eps: 0.03137254901960784  # 8/255

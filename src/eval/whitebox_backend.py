@@ -1,9 +1,14 @@
-"""Backend adapter wiring ``scripts/run_experiment.py`` to Qwen2.5-VL-3B, defenses, and attacks.
+"""Backend adapter wiring ``src.eval.runner`` to Qwen2.5-VL-3B, defenses, and attacks (#29).
 
-Note for Issue #29:
-    ``FGSM`` is on ``main``. ``BPDAPGD`` (#27), ``EOTPGD`` (#28), and ``BIM`` (#18)
-    are imported dynamically when present on the branch and raise a clear error
-    until those PRs merge.
+FGSM, BIM, PGD and BPDAPGD (#27) are on ``main``. ``EOTPGD`` (#28, PR #71) is
+imported when the random resize/pad adaptive condition is crafted and raises
+``NotImplementedError`` until it merges.
+
+Adaptive attacks (PGD at 8/255) by defense family, see :data:`ADAPTIVE_FAMILIES`:
+    bpda      JPEG, bit depth: ``BPDAPGD`` (straight-through gradient).
+    gradient  Gaussian blur: ``PGD(defense=...)`` through the real gradient; the
+              blur is deterministic, so EOT would add nothing.
+    eot       random resize/pad: ``EOTPGD`` over random draws.
 """
 
 from __future__ import annotations
@@ -18,7 +23,7 @@ from PIL import Image
 import torch
 from torch import Tensor
 
-from src.attacks import FGSM
+from src.attacks import BIM, BPDAPGD, FGSM, PGD
 from src.defenses import (
     BitDepthDefense,
     Defense,
@@ -32,6 +37,14 @@ from src.models import load_model
 from src.models.preprocess import canonicalize, check_linf, load_png, save_adv_png
 
 LINF_TOLERANCE = 1e-3  # 8-bit PNG quantization tolerance (~0.25/255)
+
+# Adaptive attack family per defense name (module docstring).
+ADAPTIVE_FAMILIES = {
+    "jpeg": "bpda",
+    "bit_depth": "bpda",
+    "gaussian_blur": "gradient",
+    "random_resize_pad": "eot",
+}
 
 
 def build_defense(defense_cfg: Optional[dict[str, Any]], seed: int) -> Optional[Defense]:
@@ -155,29 +168,32 @@ class WhiteboxBackend:
         elif name == "bim":
             if defense is not None:
                 raise NotImplementedError("Adaptive BIM is not part of #27/#28; use PGD.")
-            bim_cls = _load_optional_attr("src.attacks.bim", "BIM", "Issue #18")
-            atk = bim_cls(self._vlm, eps=eps, steps=steps, mode=mode)
+            atk = BIM(self._vlm, eps=eps, steps=steps, mode=mode)
         elif name == "pgd":
+            # ``seed`` is the runner's per-example seed: it fixes PGD's random
+            # start, the same way for standard and adaptive runs.
+            family = None if defense is None else ADAPTIVE_FAMILIES.get(defense_cfg["name"])
             if defense is None:
-                pgd_cls = _load_optional_attr("src.attacks.pgd", "PGD", "Issue #18")
-                atk = pgd_cls(self._vlm, eps=eps, steps=steps, mode=mode)
-            elif defense_cfg is not None and defense_cfg["name"] in ("jpeg", "bit_depth"):
-                bpda_cls = _load_optional_attr("src.attacks.bpda", "BPDAPGD", "Issue #27 / PR #60")
-                atk = bpda_cls(
+                atk = PGD(self._vlm, eps=eps, steps=steps, mode=mode, seed=seed)
+            elif family == "bpda":
+                atk = BPDAPGD(
                     self._vlm, eps=eps, steps=steps, mode=mode, defense=defense, seed=seed
                 )
-            else:
-                eot_cls = _load_optional_attr("src.attacks.eot", "EOTPGD", "Issue #28")
-                eot_k = 5 if (defense_cfg and defense_cfg["name"] == "random_resize_pad") else 1
+            elif family == "gradient":
+                atk = PGD(self._vlm, eps=eps, steps=steps, mode=mode, defense=defense, seed=seed)
+            elif family == "eot":
+                eot_cls = _load_optional_attr("src.attacks.eot", "EOTPGD", "Issue #28 / PR #71")
                 atk = eot_cls(
                     self._vlm,
                     eps=eps,
                     steps=steps,
                     mode=mode,
                     defense=defense,
-                    eot_samples=int(params.get("eot_samples", eot_k)),
+                    eot_samples=int(params.get("eot_samples", 5)),
                     seed=seed,
                 )
+            else:
+                raise ValueError(f"No adaptive attack for defense {defense_cfg['name']!r}")
         else:
             raise ValueError(f"Unsupported white-box attack: {name!r}")
 

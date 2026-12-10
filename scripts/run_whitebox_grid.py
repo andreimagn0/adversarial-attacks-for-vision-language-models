@@ -1,8 +1,14 @@
 """Expand and execute configs/whitebox_grid.yaml through the #24 runner (#29).
 
-Usage (from repository root, on a GPU node once #18/#27/#28 are merged):
+Usage (from repository root, on a GPU node):
     python3 scripts/run_whitebox_grid.py --config configs/whitebox_grid.yaml \\
         --output-dir results/whitebox
+
+Each expanded config runs in its own directory under ``--output-dir`` and is
+resumable. Adaptive attacks are split by defense family (BPDA, gradient, EOT),
+so a family whose attack is not merged yet (EOT, #28) is reported and skipped
+without blocking the others. ``summary.csv`` is written from every row present,
+and the script exits 1 if any config was skipped.
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.aggregate import aggregate_rows, discover_jsonl_files, write_summary_csv
 from src.eval import load_results
 from src.eval.runner import run, validate_config
-from src.eval.whitebox_backend import create as create_backend
+from src.eval.whitebox_backend import ADAPTIVE_FAMILIES, create as create_backend
 
 
 def expand_grid_configs(grid: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
@@ -64,15 +70,22 @@ def expand_grid_configs(grid: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
             validate_config(cfg)
             configs.append((run_name, cfg))
 
-    # 3. Adaptive attacks (BPDA #27, EOT #28) over defended conditions only
+    # 3. Adaptive attacks over defended conditions only, one config per family
+    #    (BPDA #27, gradient, EOT #28) so a missing attack does not block the rest.
     adaptive_atk = grid.get("adaptive_attack")
     if adaptive_atk is not None:
-        adaptive_defenses = [d for d in grid["defenses"] if d["name"] != "none"]
-        if adaptive_defenses:
-            eps_tag = int(round(float(adaptive_atk["eps"]) * 255))
+        eps_tag = int(round(float(adaptive_atk["eps"]) * 255))
+        families: dict[str, list[dict[str, Any]]] = {}
+        for defense in grid["defenses"]:
+            if defense["name"] == "none":
+                continue
+            if defense["name"] not in ADAPTIVE_FAMILIES:
+                raise ValueError(f"No adaptive attack for defense {defense['name']!r}")
+            families.setdefault(ADAPTIVE_FAMILIES[defense["name"]], []).append(defense)
+        for family, defenses in families.items():
             cfg = {
                 **base,
-                "defenses": adaptive_defenses,
+                "defenses": defenses,
                 "adaptive": True,
                 "attack": {
                     "name": adaptive_atk["name"],
@@ -82,7 +95,7 @@ def expand_grid_configs(grid: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
                 },
             }
             validate_config(cfg)
-            configs.append((f"{adaptive_atk['name']}_eps{eps_tag}_adaptive", cfg))
+            configs.append((f"{adaptive_atk['name']}_eps{eps_tag}_adaptive_{family}", cfg))
 
     return configs
 
@@ -111,9 +124,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     out_root = Path(args.output_dir)
     backend = create_backend(configs[0][1])
+    skipped = []
     for run_name, cfg in configs:
         run_dir = out_root / run_name
-        written = run(cfg, backend, run_dir, warmup=args.warmup)
+        try:
+            written = run(cfg, backend, run_dir, warmup=args.warmup)
+        except NotImplementedError as exc:  # an attack whose PR has not merged (EOT, #28)
+            print(f"[{run_name}] skipped: {exc}", file=sys.stderr)
+            skipped.append(run_name)
+            continue
         print(f"[{run_name}] wrote {written} rows to {run_dir / 'results.jsonl'}")
 
     jsonl_files = discover_jsonl_files([out_root])
@@ -122,6 +141,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     summary_path = out_root / "summary.csv"
     write_summary_csv(summaries, summary_path)
     print(f"Wrote aggregated summary ({len(summaries)} conditions) to {summary_path}")
+    if skipped:
+        print(f"Incomplete: skipped {', '.join(skipped)}; rerun after they can run",
+              file=sys.stderr)
+        return 1
     return 0
 
 
