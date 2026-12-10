@@ -222,6 +222,20 @@ class CleanStudyTests(unittest.TestCase):
                 if label:
                     self.assertTrue(study.load_settings(selected, self.args.model, "eval"))
 
+    def test_report_labels_integer_example_ids(self):
+        study.run_study(self.args)
+        run = self.args.output
+        rows = [json.loads(s) for s in (run / "results.jsonl").read_text().splitlines()]
+        results = self.root / "integer.jsonl"
+        results.write_text("".join(
+            json.dumps({**row, "example_id": int(row["example_id"])}) + "\n" for row in rows))
+        with redirect_stdout(io.StringIO()):
+            report.main([str(results), "--manifest", str(self.args.manifest),
+                         "--settings", str(run / "expected_settings.json"),
+                         "--output-dir", str(self.root / "report")])
+        selected = self.root / "report" / "selected_defense_settings.json"
+        self.assertEqual(json.loads(selected.read_text()).get("selection_split"), "dev")
+
 
 if __name__ == "__main__":
     unittest.main()

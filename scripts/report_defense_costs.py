@@ -51,7 +51,7 @@ def main(argv=None):
     # These measured parameter choices are an auditable report artifact. A full
     # runner config must also specify its attack, subset, and other run settings.
     (args.output_dir / "selected_defense_settings.json").write_text(json.dumps({
-        **({"selection_split": "dev"} if {row["example_id"] for row in rows} <= dev_ids else {}),
+        **({"selection_split": "dev"} if {str(row["example_id"]) for row in rows} <= dev_ids else {}),
         "max_drop_pp": args.max_drop_pp, "keep": args.keep, "groups": selected,
     }, indent=2) + "\n")
     lines = ["| Model / encoder / seed | Defense | Parameters | N | Clean accuracy | Drop (pp) | Added latency (ms) | Added latency IQR (ms) | Selected |",
