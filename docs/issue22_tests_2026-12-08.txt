@@ -55,7 +55,7 @@ test_unanimous_match (test_vqa_metric.VQAAccuracyTests.test_unanimous_match) ...
 FAIL: test_rows_have_schema_fields_and_clean_values (test_clean_baseline.RunCleanBaselineTests.test_rows_have_schema_fields_and_clean_values)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/jovyan/vlm-ticket-completion/tests/test_clean_baseline.py", line 115, in test_rows_have_schema_fields_and_clean_values
+  File "<checkout>/tests/test_clean_baseline.py", line 115, in test_rows_have_schema_fields_and_clean_values
     self.assertEqual(tuple(row), tuple(RESULT_FIELDS))
 AssertionError: Tuples differ: ('exa[111 chars]tion', 'vqa_acc', 'target_hit', 'latency_ms', 'seed', 'target') != ('exa[111 chars]tion', 'vqa_acc', 'target_hit', 'latency_ms', 'seed')
 
@@ -111,7 +111,7 @@ test_vision_encoders_cover_all_models (tests.test_clean_baseline.SummaryAndCliTe
 FAIL: test_rows_have_schema_fields_and_clean_values (tests.test_clean_baseline.RunCleanBaselineTests.test_rows_have_schema_fields_and_clean_values)
 ----------------------------------------------------------------------
 Traceback (most recent call last):
-  File "/home/jovyan/vlm-ticket-completion/tests/test_clean_baseline.py", line 115, in test_rows_have_schema_fields_and_clean_values
+  File "<checkout>/tests/test_clean_baseline.py", line 115, in test_rows_have_schema_fields_and_clean_values
     self.assertEqual(tuple(row), tuple(RESULT_FIELDS))
 AssertionError: Tuples differ: ('exa[111 chars]tion', 'vqa_acc', 'target_hit', 'latency_ms', 'seed', 'target') != ('exa[111 chars]tion', 'vqa_acc', 'target_hit', 'latency_ms', 'seed')
 

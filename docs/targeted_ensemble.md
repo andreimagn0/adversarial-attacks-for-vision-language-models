@@ -50,7 +50,7 @@ still owns resizing to its encoder's expected resolution and pooling features.
 The callable interface
 lets the core be tested independently; the standalone core can be tested without weights. Real-weight validation
 and its limits are recorded in the linked experiment guide; the full held-out
-study remains separate. PR #67 contains the integration follow-up and is unmerged.
+study remains separate.
 
 For #24's runner, the targeted ensemble backend should use
 `save_adversarial_png` with the clean reference and configured epsilon. It clamps

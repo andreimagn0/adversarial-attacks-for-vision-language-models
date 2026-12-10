@@ -74,13 +74,31 @@ artifact layout still requires a new output directory.
 ## Evidence and integrity
 
 Generation downloads only the required COCO images from the public bucket's
-certificate-valid S3 endpoint. No TLS-verification bypass is used. It records
-source hashes for the executed attack, surrogate, model, preprocessing and evaluation modules, exact question IDs, target image, encoder
-registry specs, available resolved HF revisions, package versions and base Git
-commit as metadata outside cache identity. Git and optional package metadata may
-be absent. Unrelated commits do not invalidate caches; uncommitted edits to
-executed modules do. The first generation metadata is preserved across resume. The open_clip tag identifies its pretrained
-checkpoint; no HF revision is claimed for that non-HF loader.
+certificate-valid S3 endpoint. No TLS-verification bypass is used. A corrupt
+download is discarded rather than left behind.
+
+The generation identity binds exact question IDs, the target image, source image
+bytes, encoder registry specs, a SHA-256 fingerprint of each loaded surrogate's
+weights, the cached HF snapshot revision for HF surrogates, and hashes of the
+project modules generation executes (the runner script, attack, surrogate
+loaders, image preparation, dataset, answer normalization and PNG validation).
+The registry pins no checkpoint revisions, so the weight fingerprint is what
+stops an updated checkpoint from reusing PNGs made with older weights; it also
+covers the open_clip loader, which has no HF revision. Package versions, device
+and the base Git commit are metadata outside the identity, and may be absent.
+Unrelated commits, and edits to modules generation does not execute, do not
+invalidate caches; uncommitted edits to executed modules do. The first
+generation metadata is preserved across resume.
+
+The evaluation config's provenance binds the VLM's cached HF snapshot revision
+and hashes of the modules evaluation executes, including only the evaluated
+model's wrapper. The revision is resolved from the local cache before the run,
+so a complete resume still loads no VLM, and is checked again after the model
+loads; a different revision stops the run. If the model is not cached yet,
+`evaluate` downloads and loads it first. `model.json` keeps the first run's
+model and environment metadata. Through `scripts/run_experiment.py` the backend
+loads the model before the runner starts timing, so `--warmup 0` latency
+excludes loading.
 
 Every adversarial PNG is reloaded before scoring cosine similarity and checked
 in integer pixel levels against its clean PNG. Per-image diagnostics record
@@ -102,5 +120,7 @@ remain separate work under #24/#30.
 
 Generation tests use patched tiny surrogate encoders to exercise eligibility,
 PNG reuse without optimization, unchanged canonical PNGs, decoded budgets,
-changed source identities, optional metadata and checkout relocation. Use
+changed source identities and surrogate weights, optional metadata and checkout
+relocation. Evaluation tests cover VLM revision binding and resume without a
+model load. Use
 `--threads` to configure generation CPU threads (default 4).
