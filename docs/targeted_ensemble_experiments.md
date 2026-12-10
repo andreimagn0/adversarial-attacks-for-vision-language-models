@@ -52,8 +52,13 @@ VLM on the MIG slice. In a separate process, run each model sequentially:
 
 ```bash
 for model in qwen2.5-vl-3b llava-1.5-7b-4bit; do
-  # One commit per model, so clean and attacked rows share a checkpoint.
-  rev=$(.venv/bin/python -c 'import sys; from src.models import resolve_model_revisions; print(resolve_model_revisions(sys.argv[1])["revision"])' "$model")
+  # One commit per model, so clean and attacked rows share a checkpoint. It is
+  # resolved once and stored, so rerunning the loop after the Hub moves reuses it.
+  pin="artifacts/issue22/transfer/$model/revision"
+  mkdir -p "$(dirname "$pin")"
+  [ -s "$pin" ] || .venv/bin/python -c 'import sys; from src.models import resolve_model_revisions; print(resolve_model_revisions(sys.argv[1])["revision"])' "$model" > "$pin" \
+    || { rm -f "$pin"; echo "could not resolve $model; skipping" >&2; continue; }
+  rev=$(cat "$pin")
   for eps in 0 2 4 8; do
     .venv/bin/python -u -m scripts.run_targeted_ensemble evaluate \
       --manifest artifacts/issue22/dev10/manifest.json \
@@ -67,9 +72,10 @@ done
 
 Repeat an evaluation command with the identical arguments to verify resume:
 it must print `Wrote 0 new rows` and does not load a VLM if every row exists.
-To resume the whole loop after the Hub has moved, reuse the same `rev` value
-(it is recorded in each `run.json` and `model.json`) or drop `--revision`;
-a newly resolved commit would be refused as a different run.
+Rerunning the whole loop resumes it: each model's commit is read back from
+`artifacts/issue22/transfer/<model>/revision`. Do not drop `--revision` for a
+partly finished loop; an epsilon directory that has not started yet would
+then pin whatever the default branch is at that moment.
 The evaluation backend also works through `scripts/run_experiment.py`; each
 output's `run.json` records the exact config and example fingerprints. The manifest
 path is relative to the repository root, so relocating the whole checkout

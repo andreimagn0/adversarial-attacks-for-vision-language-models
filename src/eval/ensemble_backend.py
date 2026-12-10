@@ -25,12 +25,6 @@ def file_hash(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def model_id_for(name):
-    """Hugging Face repo of a wrapper, without loading its weights."""
-    from src.models import LlavaVL, QwenVL
-    return {cls.name: cls.model_id for cls in (QwenVL, LlavaVL)}[name]
-
-
 def cached_revision(repo_id):
     """Snapshot commit that an unpinned from_pretrained would load from the cache."""
     from huggingface_hub import try_to_load_from_cache

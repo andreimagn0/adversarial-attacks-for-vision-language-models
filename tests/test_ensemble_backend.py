@@ -1,6 +1,7 @@
 """Integration checks for saved ensemble PNGs and the durable result runner."""
 import copy
 import json
+from types import SimpleNamespace
 from pathlib import Path
 import tempfile
 import unittest
@@ -140,6 +141,19 @@ class EnsembleBackendTests(unittest.TestCase):
                 EnsembleBackend(config, wrapper=FakeWrapper()).load()
         with patch.object(ensemble_backend, "cached_revision", return_value="abc"):
             self.assertIsInstance(EnsembleBackend(config, wrapper=FakeWrapper()).load(), FakeWrapper)
+
+    def test_pinned_load_reporting_another_commit_is_refused(self):
+        config = copy.deepcopy(self.config)
+        config["provenance"] = json.dumps({"checkpoint": {
+            "revision": "a" * 40, "processor_revision": "b" * 40}})
+        wrapper = FakeWrapper()
+        wrapper.model = SimpleNamespace(config=SimpleNamespace(_commit_hash="c" * 40))
+        with patch("src.models.load_model", return_value=wrapper):
+            with self.assertRaisesRegex(ValueError, "revision " + "c" * 40):
+                EnsembleBackend(config).load()
+        wrapper.model.config._commit_hash = "a" * 40
+        with patch("src.models.load_model", return_value=wrapper):
+            self.assertIs(EnsembleBackend(config).load(), wrapper)
 
     def test_factory_defers_model_loading_until_pre_timer_synchronize(self):
         config = copy.deepcopy(self.config)
