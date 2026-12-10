@@ -4,11 +4,13 @@ Usage (from repository root, on a GPU node):
     python3 scripts/run_whitebox_grid.py --config configs/whitebox_grid.yaml \\
         --output-dir results/whitebox
 
-Each expanded config runs in its own directory under ``--output-dir`` and is
-resumable. Adaptive attacks are split by defense family (BPDA, gradient, EOT),
-so a family whose attack is not merged yet (EOT, #28) is reported and skipped
-without blocking the others. ``summary.csv`` is written from every row present,
-and the script exits 1 if any config was skipped.
+Each expanded config runs in its own directory under ``--output-dir``; rerun
+the same command to resume after an interruption. Adaptive attacks run as one
+config per defense family (BPDA, gradient, EOT). The run identity pins the model
+commits and the source hashes of the code that crafts, predicts and scores
+(``whitebox_backend.SOURCE_GLOBS``): after changing any of that code, or if the
+hub moves an unpinned revision, the runner refuses to resume, and the grid must
+be rerun into a new ``--output-dir``. ``summary.csv`` aggregates every row.
 """
 
 from __future__ import annotations
@@ -168,15 +170,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     configs = expand_grid_configs(grid, provenance=pinned_provenance(grid))
     out_root = Path(args.output_dir)
     backend = create_backend(configs[0][1])
-    skipped = []
     for run_name, cfg in configs:
         run_dir = out_root / run_name
-        try:
-            written = run(cfg, backend, run_dir, warmup=args.warmup)
-        except NotImplementedError as exc:  # an attack whose PR has not merged (EOT, #28)
-            print(f"[{run_name}] skipped: {exc}", file=sys.stderr)
-            skipped.append(run_name)
-            continue
+        written = run(cfg, backend, run_dir, warmup=args.warmup)
         print(f"[{run_name}] wrote {written} rows to {run_dir / 'results.jsonl'}")
 
     jsonl_files = discover_jsonl_files([out_root])
@@ -185,10 +181,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     summary_path = out_root / "summary.csv"
     write_summary_csv(summaries, summary_path)
     print(f"Wrote aggregated summary ({len(summaries)} conditions) to {summary_path}")
-    if skipped:
-        print(f"Incomplete: skipped {', '.join(skipped)}; rerun after they can run",
-              file=sys.stderr)
-        return 1
     return 0
 
 

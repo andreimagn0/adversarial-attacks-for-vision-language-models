@@ -1,20 +1,15 @@
 """Backend adapter wiring ``src.eval.runner`` to Qwen2.5-VL-3B, defenses, and attacks (#29).
 
-FGSM, BIM, PGD and BPDAPGD (#27) are on ``main``. ``EOTPGD`` (#28, PR #71) is
-imported when the random resize/pad adaptive condition is crafted and raises
-``NotImplementedError`` until it merges.
-
 Adaptive attacks (PGD at 8/255) by defense family, see :data:`ADAPTIVE_FAMILIES`:
     bpda      JPEG, bit depth: ``BPDAPGD`` (straight-through gradient).
     gradient  Gaussian blur: ``PGD(defense=...)`` through the real gradient; the
               blur is deterministic, so EOT would add nothing.
-    eot       random resize/pad: ``EOTPGD`` over random draws.
+    eot       random resize/pad: ``EOTPGD`` (#28) over random draws.
 """
 
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 import re
 from pathlib import Path
@@ -24,7 +19,7 @@ from PIL import Image
 import torch
 from torch import Tensor
 
-from src.attacks import BIM, BPDAPGD, FGSM, PGD
+from src.attacks import BIM, BPDAPGD, EOTPGD, FGSM, PGD
 from src.defenses import (
     BitDepthDefense,
     Defense,
@@ -37,7 +32,7 @@ from src.eval.vqa_metric import normalize_answer, vqa_accuracy
 from src.models import load_model
 from src.models.preprocess import canonicalize, check_linf, load_png, save_adv_png
 
-LINF_TOLERANCE = 1e-3  # 8-bit PNG quantization tolerance (~0.25/255)
+LINF_TOLERANCE = 1e-3  # float slack on check_linf, in 1/255 units (clean images are 8-bit)
 
 # Adaptive attack family per defense name (module docstring).
 ADAPTIVE_FAMILIES = {
@@ -88,11 +83,12 @@ def build_defense(defense_cfg: Optional[dict[str, Any]], seed: int) -> Optional[
     )
 
 
-# Modules whose code decides the crafted images and predictions. Their hashes go
-# into the run identity, so editing any of them starts a new run instead of
-# resuming into old PNGs and rows.
+# Modules whose code decides the crafted images, predictions and scores. Their
+# hashes go into the run identity, so after editing any of them the runner
+# refuses to resume an old output directory: use a new --output-dir.
 SOURCE_GLOBS = (
     "src/eval/whitebox_backend.py",
+    "src/eval/vqa_metric.py",
     "src/attacks/*.py",
     "src/defenses/*.py",
     "src/models/base.py",
@@ -125,20 +121,6 @@ def pinned_checkpoint(config: dict[str, Any]) -> dict[str, str]:
         "provenance must be JSON with checkpoint.revision and checkpoint.processor_revision "
         "as 40-hex commits; build it with scripts/run_whitebox_grid.py"
     )
-
-
-def _load_optional_attr(module_name: str, attr_name: str, issue_hint: str) -> Any:
-    try:
-        mod = importlib.import_module(module_name)
-    except ImportError as exc:
-        raise NotImplementedError(
-            f"{module_name}.{attr_name} is not available yet ({issue_hint} not merged): {exc}"
-        ) from exc
-    if not hasattr(mod, attr_name):
-        raise NotImplementedError(
-            f"{module_name}.{attr_name} is not available yet ({issue_hint} not merged)"
-        )
-    return getattr(mod, attr_name)
 
 
 class WhiteboxBackend:
@@ -245,14 +227,14 @@ class WhiteboxBackend:
             elif family == "gradient":
                 atk = PGD(self._vlm, eps=eps, steps=steps, mode=mode, defense=defense, seed=seed)
             elif family == "eot":
-                eot_cls = _load_optional_attr("src.attacks.eot", "EOTPGD", "Issue #28 / PR #71")
-                atk = eot_cls(
+                # eot_samples=None lets EOTPGD pick k (5 for random defenses).
+                atk = EOTPGD(
                     self._vlm,
                     eps=eps,
                     steps=steps,
                     mode=mode,
                     defense=defense,
-                    eot_samples=int(params.get("eot_samples", 5)),
+                    eot_samples=params.get("eot_samples"),
                     seed=seed,
                 )
             else:

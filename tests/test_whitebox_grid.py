@@ -200,6 +200,16 @@ class WhiteboxCraftTests(unittest.TestCase):
                     {"name": defense_cfg["name"], "params": defense_cfg["params"]},
                 )
 
+    def test_random_resize_pad_uses_eot(self):
+        from src.attacks import EOTPGD
+
+        cfg = {"name": "random_resize_pad",
+               "params": {"scale_min": 0.9, "scale_max": 1.1, "target_size": 336}}
+        atk = self.craft_with(cfg, seed=5)
+        self.assertIs(type(atk), EOTPGD)
+        self.assertEqual(atk.seed, 5)
+        self.assertEqual(atk.config()["params"]["eot_samples"], 5)
+
     def test_fgsm_image_is_crafted_saved_and_validated_through_runner(self):
         from unittest import mock
 
@@ -233,31 +243,26 @@ class WhiteboxCraftTests(unittest.TestCase):
 
 
 class RunGridMainTests(unittest.TestCase):
-    def test_missing_attack_is_skipped_summary_written_and_exit_1(self):
+    def test_main_runs_every_config_with_pinned_provenance_and_writes_summary(self):
         from unittest import mock
 
         import scripts.run_whitebox_grid as script
 
-        ran = []
+        seen = []
 
         def fake_run(cfg, backend, run_dir, warmup):
-            ran.append(Path(run_dir).name)
-            # Fail a config that is not the last one, so "later configs still
-            # run" is actually tested.
-            if Path(run_dir).name == "pgd_eps8_adaptive_bpda":
-                raise NotImplementedError("attack not available yet")
+            seen.append((Path(run_dir).name, cfg["provenance"]))
             return 0
 
         with tempfile.TemporaryDirectory() as tmpdir, \
                 mock.patch.object(script, "pinned_provenance", return_value="pinned"), \
                 mock.patch.object(script, "create_backend", return_value=object()), \
                 mock.patch.object(script, "run", side_effect=fake_run), \
-                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
-            code = script.main(["--output-dir", tmpdir])
+                mock.patch("sys.stdout"):
+            self.assertEqual(script.main(["--output-dir", tmpdir]), 0)
             self.assertTrue((Path(tmpdir) / "summary.csv").exists())
-        self.assertEqual(code, 1)
-        self.assertEqual(len(ran), 13)
-        self.assertLess(ran.index("pgd_eps8_adaptive_bpda"), ran.index("pgd_eps8_adaptive_eot"))
+        self.assertEqual(len(seen), 13)
+        self.assertEqual({provenance for _, provenance in seen}, {"pinned"})
 
     def test_provenance_pins_commits_and_source_hashes(self):
         from unittest import mock
