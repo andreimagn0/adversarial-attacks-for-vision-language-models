@@ -26,7 +26,9 @@ Adaptive attacks can pass an optional ``defense`` (such as
 :class:`src.attacks.bpda.BPDADefense` around JPEG or bit depth for #27, or a
 deterministic differentiable defense like Gaussian blur) so gradients flow
 through the preprocessing step inside :func:`loss_fn`. Random defenses are
-refused (:func:`check_defense`): they need EOT, which is #28.
+refused (:func:`check_defense`) except by attacks that set
+``random_defenses = True``: :class:`src.attacks.eot.EOTPGD` (#28), which
+averages the gradient over several draws.
 """
 
 from __future__ import annotations
@@ -106,14 +108,15 @@ def _nested_defenses(defense: Any, under_bpda: bool = False):
             yield from _nested_defenses(value, inside)
 
 
-def check_defense(defense: Any) -> None:
+def check_defense(defense: Any, *, allow_random: bool = False) -> None:
     """Refuse a defense the gradient attacks cannot use or record correctly.
 
     Walks the defense and every defense it holds:
 
     - each must have a ``defend(x)`` method;
     - random defenses (those with ``reset_seed``, e.g. random resize/pad) are
-      refused: their draws need Expectation over Transformation (#28);
+      refused unless ``allow_random``: their draws need Expectation over
+      Transformation (:class:`src.attacks.eot.EOTPGD`, #28);
     - defenses marked ``differentiable = False`` (JPEG, bit depth) are refused
       unless they sit inside :class:`src.attacks.bpda.BPDADefense`, and ones
       marked ``differentiable = True`` are refused inside it;
@@ -123,10 +126,10 @@ def check_defense(defense: Any) -> None:
     for d, under_bpda in _nested_defenses(defense):
         if not _is_defense(d):
             raise TypeError(f"defense must have a defend(x) method, got {type(d).__name__}")
-        if callable(getattr(d, "reset_seed", None)):
+        if not allow_random and callable(getattr(d, "reset_seed", None)):
             raise ValueError(
-                f"{type(d).__name__} is random; random defenses need EOT (#28), "
-                "not this defense hook"
+                f"{type(d).__name__} is random; random defenses need EOT "
+                "(EOTPGD, #28), not this defense hook"
             )
         differentiable = getattr(d, "differentiable", None)
         if not under_bpda and differentiable is False:
@@ -156,8 +159,8 @@ class Attack(ABC):
             image inside :func:`loss_fn`, before the model's preprocessing.
             Checked by :func:`check_defense` when the attack is built: JPEG and
             bit depth must be wrapped in :class:`src.attacks.bpda.BPDADefense`,
-            and random defenses are refused (EOT, #28). Recorded in
-            :meth:`config`.
+            and random defenses are refused unless the class sets
+            ``random_defenses = True`` (EOT, #28). Recorded in :meth:`config`.
 
     Subclasses set ``name`` (the ``attack`` value in the results JSONL) and
     implement :meth:`run`. After each ``run``, ``losses`` holds the objective
@@ -165,6 +168,8 @@ class Attack(ABC):
     """
 
     name: str = ""
+    # Whether check_defense lets random defenses through (only EOTPGD, #28).
+    random_defenses: bool = False
 
     def __init__(
         self,
@@ -190,7 +195,7 @@ class Attack(ABC):
         self.steps = steps
         self.mode = mode
         if defense is not None:
-            check_defense(defense)
+            check_defense(defense, allow_random=self.random_defenses)
         self.defense = defense
         self.losses: list[float] = []
 
