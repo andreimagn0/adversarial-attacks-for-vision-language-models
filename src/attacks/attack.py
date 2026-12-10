@@ -95,6 +95,15 @@ def describe_defense(defense: Any) -> dict[str, Any]:
     return {"name": getattr(defense, "name", type(defense).__name__), "params": params}
 
 
+def _nested_defenses(defense: Any, under_bpda: bool = False):
+    """Yield ``(d, under_bpda)`` for ``defense`` and every defense it holds."""
+    yield defense, under_bpda
+    inside = under_bpda or getattr(defense, "gradient", None) == "bpda"
+    for value in getattr(defense, "__dict__", {}).values():
+        if _is_defense(value):
+            yield from _nested_defenses(value, inside)
+
+
 def check_defense(defense: Any) -> None:
     """Refuse a defense the gradient attacks cannot use or record correctly.
 
@@ -104,11 +113,12 @@ def check_defense(defense: Any) -> None:
     - random defenses (those with ``reset_seed``, e.g. random resize/pad) are
       refused: their draws need Expectation over Transformation (#28);
     - defenses marked ``differentiable = False`` (JPEG, bit depth) are refused
-      unless they sit inside :class:`src.attacks.bpda.BPDADefense`;
+      unless they sit inside :class:`src.attacks.bpda.BPDADefense`, and ones
+      marked ``differentiable = True`` are refused inside it;
     - the defense must be describable (:func:`describe_defense`).
     """
 
-    def walk(d: Any, under_bpda: bool) -> None:
+    for d, under_bpda in _nested_defenses(defense):
         if not _is_defense(d):
             raise TypeError(f"defense must have a defend(x) method, got {type(d).__name__}")
         if callable(getattr(d, "reset_seed", None)):
@@ -116,17 +126,17 @@ def check_defense(defense: Any) -> None:
                 f"{type(d).__name__} is random; random defenses need EOT (#28), "
                 "not this defense hook"
             )
-        if not under_bpda and getattr(d, "differentiable", True) is False:
+        differentiable = getattr(d, "differentiable", None)
+        if not under_bpda and differentiable is False:
             raise ValueError(
                 f"{type(d).__name__} detaches its output, so no gradient reaches "
                 "the image; wrap it in BPDADefense (or use BPDAPGD)"
             )
-        inside = under_bpda or getattr(d, "gradient", None) == "bpda"
-        for value in getattr(d, "__dict__", {}).values():
-            if _is_defense(value):
-                walk(value, inside)
-
-    walk(defense, False)
+        if under_bpda and differentiable is True:
+            raise ValueError(
+                f"{type(d).__name__} is differentiable; attack it through its "
+                "real gradient instead of BPDA"
+            )
     describe_defense(defense)
 
 
@@ -216,9 +226,13 @@ class Attack(ABC):
         params: dict[str, Any] = {"alpha": self.alpha, "mode": self.mode}
         if self.defense is not None:
             params["defense"] = describe_defense(self.defense)
-            gradient = getattr(self.defense, "gradient", None)
-            if gradient is not None:  # e.g. "bpda": not the defense's own gradient
-                params["defense_gradient"] = gradient
+            # e.g. "bpda": the gradient is an approximation, at any nesting depth
+            gradients = sorted({
+                getattr(d, "gradient") for d, _ in _nested_defenses(self.defense)
+                if getattr(d, "gradient", None) is not None
+            })
+            if gradients:
+                params["defense_gradient"] = "+".join(gradients)
         return {
             "name": self.name,
             "eps": self.eps,

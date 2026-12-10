@@ -136,6 +136,14 @@ class BPDATests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "real gradient"):
             BPDAPGD(_DummyVLM(), eps=8 / 255, defense=blur)
 
+    def test_nested_bpda_is_checked_and_recorded(self):
+        with self.assertRaisesRegex(ValueError, "real gradient"):
+            BPDAPGD(_DummyVLM(), eps=8 / 255, defense=_Wrapper(GaussianBlurDefense(1.0)))
+        attack = PGD(
+            _DummyVLM(), eps=8 / 255, defense=_Wrapper(BPDADefense(BitDepthDefense(bits=4)))
+        )
+        self.assertEqual(attack.config()["params"]["defense_gradient"], "bpda")
+
 class _Wrapper:
     """A defense that holds another defense under a name other than ``defense``."""
 

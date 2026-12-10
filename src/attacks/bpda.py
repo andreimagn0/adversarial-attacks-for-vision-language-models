@@ -21,7 +21,7 @@ from torch import Tensor
 
 from src.defenses.base import Defense, _validate_image_batch
 
-from .attack import describe_defense
+from .attack import _nested_defenses, describe_defense
 from .pgd import DEFAULT_STEPS, PGD
 
 
@@ -67,12 +67,13 @@ class BPDADefense:
     def __init__(self, defense: Defense) -> None:
         if not callable(getattr(defense, "defend", None)):
             raise TypeError("defense must implement a callable defend(x) method")
-        if getattr(defense, "differentiable", None) is True:
-            raise ValueError(
-                f"{type(defense).__name__} is differentiable; attack it through its "
-                "real gradient instead of BPDA"
-            )
         self.defense = defense
+        for d, _ in _nested_defenses(defense):
+            if getattr(d, "differentiable", None) is True:
+                raise ValueError(
+                    f"{type(d).__name__} is differentiable; attack it through its "
+                    "real gradient instead of BPDA"
+                )
 
     def defend(self, x: Tensor) -> Tensor:
         """Apply wrapped defense with straight-through identity backward pass."""
