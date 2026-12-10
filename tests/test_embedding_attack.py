@@ -7,7 +7,7 @@ All tests use tiny randomly initialized surrogates (no downloads, CPU). They nee
 import json
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,6 +17,7 @@ import torch
 from PIL import Image
 
 from scripts import run_embedding_attack
+from src.attacks import embedding_attack
 from src.attacks.embedding_attack import (
     EPS_GRID,
     VARIANTS,
@@ -262,6 +263,15 @@ class SpectrumTests(unittest.TestCase):
                 self.assertEqual(not torch.equal(few, many), differs)
 
 
+class FeaturePathTests(unittest.TestCase):
+    def test_unlisted_variant_does_not_fall_back_to_pooled(self):
+        features = torch.ones(1, 4)
+        with self.assertRaisesRegex(ValueError, "wavelet"):
+            embedding_attack._cosine(features, features, "wavelet")
+        with self.assertRaisesRegex(ValueError, "wavelet"):
+            embedding_attack._features(mock.Mock(), features, "wavelet")
+
+
 class _FakeSubset:
     """Two grey images standing in for the VQA subset."""
 
@@ -330,6 +340,13 @@ class ResumeTests(unittest.TestCase):
         self.assertIn("new images: 0", self.run_script())
         with self.assertRaisesRegex(ValueError, "--copies 2, not 3"):
             self.run_script("--variant", "spectral", "--copies", "3")
+
+    def test_copies_is_refused_outside_spectral(self):
+        for variant in ("pooled", "patch", "both"):
+            with self.subTest(variant=variant), redirect_stderr(StringIO()) as errors:
+                with self.assertRaises(SystemExit):
+                    self.run_script("--variant", variant, "--copies", "3")
+                self.assertIn("--copies applies to --variant spectral only", errors.getvalue())
 
     def test_duplicate_rows_are_refused(self):
         self.run_script("--n", "1")

@@ -33,7 +33,9 @@ and step, 20 copies built with noise sigma 16/255 and a spectrum mask uniform in
 
 Implemented here: each step averages the gradient over ``copies`` augmented images
 ``idct(dct(x + noise) * mask)`` (SSA, spectrum simulation), taken with respect to
-the augmented image as in the released code, with that sigma and mask range.
+the augmented image as in the released code, with that sigma and mask range. The
+SSA authors' own code (github.com/yuyang-long/SSA) does the same, although
+Algorithm 1 of their paper (arXiv:2207.05382) differentiates through the transform.
 Differences from the paper, all deliberate:
 
 * the paper's untargeted image-embedding objective, not the code's text target;
@@ -100,13 +102,21 @@ _GRID_TOLERANCE = 1e-4  # in 1/255 units, absorbs float32 rounding when quantizi
 
 
 def _features(surrogate: Surrogate, x: Tensor, variant: str) -> Tensor:
-    return surrogate.patch_features(x) if variant == "patch" else surrogate.embed(x)
+    if variant == "patch":
+        return surrogate.patch_features(x)
+    if variant in ("pooled", "spectral"):
+        return surrogate.embed(x)
+    raise ValueError(f"no feature map for variant {variant!r}")
 
 
 def _cosine(features: Tensor, reference: Tensor, variant: str) -> Tensor:
     """Per-example cosine, shape ``(B,)``."""
     cosine = F.cosine_similarity(features, reference, dim=-1)
-    return cosine.mean(dim=-1) if variant == "patch" else cosine
+    if variant == "patch":
+        return cosine.mean(dim=-1)
+    if variant in ("pooled", "spectral"):
+        return cosine
+    raise ValueError(f"no cosine reduction for variant {variant!r}")
 
 
 def _check_variant(variant: str) -> None:

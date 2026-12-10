@@ -12,8 +12,9 @@ memory budget is ~10 GB). Re-running skips images that already have a PNG and a
 log row; it stops if the log holds rows of a requested variant written with another
 ``--steps``, ``--seed`` or ``--copies``, because the PNG paths do not record them.
 ``--variant both`` means pooled and patch; the spectral attack (#20) is asked for
-by name and runs 10 steps unless ``--steps`` says otherwise. Seeds are ``--seed + question_id``, so
-results do not depend on order.
+by name and runs 10 steps unless ``--steps`` says otherwise. ``--copies`` is for
+spectral only. Seeds are ``--seed + question_id``, so results do not depend on
+order.
 
 Usage (from the repo root, on a GPU session):
     uv run python -m scripts.run_embedding_attack --surrogate clip-vit-large-patch14-336 --split dev --n 10
@@ -50,10 +51,9 @@ def resume_keys(
 
     Raises ``ValueError`` if the log holds a row of one of ``variants`` made with
     another ``steps``, base ``seed`` or (spectral) ``copies``, or two rows for one
-    image: neither the key nor the PNG path
-    records those settings, so resuming would mix or overwrite runs. A row in
-    ``wanted`` whose PNG is gone is dropped from the log, so that recrafting the
-    image does not leave a duplicate.
+    image: neither the key nor the PNG path records those settings, so resuming
+    would mix or overwrite runs. A row in ``wanted`` whose PNG is gone is dropped
+    from the log, so that recrafting the image does not leave a duplicate.
     """
     if not log_path.exists():
         return set()
@@ -99,8 +99,8 @@ def main() -> None:
     parser.add_argument("--eps", type=float, nargs="+", default=[2, 4, 8], help="in 1/255 units")
     parser.add_argument("--steps", type=int, default=None,
                         help=f"default {DEFAULT_STEPS}, or {SPECTRAL_STEPS} for spectral")
-    parser.add_argument("--copies", type=int, default=SPECTRAL_COPIES,
-                        help="augmented images per step (spectral only)")
+    parser.add_argument("--copies", type=int, default=None,
+                        help=f"augmented images per step (spectral only), default {SPECTRAL_COPIES}")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--split", choices=("dev", "eval"), default="dev")
     parser.add_argument("--n", type=int, default=None, help="first N examples of the split")
@@ -110,6 +110,8 @@ def main() -> None:
     parser.add_argument("--out", default="results/embedding_attack")
     parser.add_argument("--device", default="cuda:0" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
+    if args.copies is not None and args.variant != "spectral":
+        parser.error("--copies applies to --variant spectral only")
 
     data = load_vqav2_subset(args.manifest, args.images_dir, split=args.split)
     indices = range(len(data) if args.n is None else min(args.n, len(data)))
@@ -119,6 +121,8 @@ def main() -> None:
     variants = ("pooled", "patch") if args.variant == "both" else (args.variant,)
     if args.steps is None:
         args.steps = SPECTRAL_STEPS if args.variant == "spectral" else DEFAULT_STEPS
+    if args.copies is None:
+        args.copies = SPECTRAL_COPIES
     out_dir = Path(args.out)
     log_path = out_dir / args.surrogate / "attack_log.jsonl"
     wanted = {
