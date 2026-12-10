@@ -42,6 +42,8 @@ from src.models.preprocess import canonicalize
 # Must match the vision_encoder values in tests/test_eval_and_aggregate.py.
 VISION_ENCODERS = {
     "qwen2.5-vl-3b": "qwen2.5-vl",
+    "qwen2.5-vl-7b": "qwen2.5-vl",
+    "qwen2.5-vl-7b-4bit": "qwen2.5-vl",
     "llava-1.5-7b-4bit": "clip-vit-l-336",
 }
 

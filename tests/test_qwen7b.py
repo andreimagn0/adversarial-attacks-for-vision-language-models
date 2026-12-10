@@ -11,17 +11,22 @@ from PIL import Image
 import torch
 
 from scripts.aggregate import aggregate_rows
-from scripts.eval_qwen7b import build_defense, evaluate_subset, parse_defense_params
-from src.eval import load_vqav2_subset, sample_vqav2_subset, save_subset_manifest
+from scripts.eval_qwen7b import (
+    TIMED_REPETITIONS,
+    WARMUP_RUNS,
+    build_defense,
+    evaluate_subset,
+    parse_defense_params,
+)
+from src.eval import ResultRow, load_vqav2_subset, sample_vqav2_subset, save_subset_manifest
 from src.models import MODEL_NAMES, Qwen7B4BitVL, Qwen7BVL, load_qwen_7b, load_qwen_7b_4bit
 from src.models.qwen import SKIP_MODULES
 
 
 class _FakeWrapper:
-    name = "qwen2.5-vl-7b"
-    model_id = "Qwen/Qwen2.5-VL-7B-Instruct"
-
-    def __init__(self, answer_fn):
+    def __init__(self, answer_fn, name: str = "qwen2.5-vl-7b"):
+        self.name = name
+        self.model_id = "Qwen/Qwen2.5-VL-7B-Instruct"
         self._answer_fn = answer_fn
         self.calls = 0
 
@@ -78,7 +83,7 @@ class Qwen7BTests(unittest.TestCase):
         self.assertGreater(quantized["language_model"], 0)
         self.assertEqual(kept["language_model"], 0)
 
-    def test_build_defense_returns_effective_params_and_rejects_unknown(self):
+    def test_build_defense_returns_effective_params_and_rejects_bad_params(self):
         defense, eff = build_defense("jpeg", {}, seed=42)
         self.assertIsNotNone(defense)
         self.assertEqual(eff, {"quality": 75})
@@ -90,8 +95,10 @@ class Qwen7BTests(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             build_defense("jpeg", {"sigma": 1.0}, seed=42)
+        with self.assertRaises(ValueError):
+            build_defense("jpeg", parse_defense_params(["quality=75.5"]), seed=42)
 
-    def test_evaluate_subset_clean_and_transfer_with_defense(self):
+    def test_evaluate_subset_clean_defense_transfer_and_4bit_end_to_end(self):
         q_payload = {
             "questions": [
                 {"image_id": 10, "question_id": 100, "question": "What animal?"},
@@ -122,19 +129,42 @@ class Qwen7BTests(unittest.TestCase):
 
             dataset = load_vqav2_subset(manifest, img_dir, split="eval")
 
-            clean_wrapper = _FakeWrapper(lambda _img, q: "cat" if "animal" in q else "blue")
-            clean_rows = evaluate_subset(clean_wrapper, dataset, seed=42)
-            self.assertEqual(clean_wrapper.calls, 3)
-            self.assertEqual(len(clean_rows), 2)
-            self.assertTrue(all(r.vqa_acc == 1.0 for r in clean_rows))
+            # Clean undefended baseline belongs in run_clean_baseline.py.
+            bf16_wrapper = _FakeWrapper(lambda _img, q: "cat" if "animal" in q else "blue")
+            with self.assertRaises(ValueError):
+                evaluate_subset(bf16_wrapper, dataset, attack="none", defense_name="none")
 
+            # Clean + JPEG defense works and runs 3 warmups + 5 repetitions per example.
             clean_jpeg_rows = evaluate_subset(
-                clean_wrapper,
+                bf16_wrapper,
                 dataset,
                 defense_name="jpeg",
                 defense_params={},
                 seed=42,
             )
+            self.assertEqual(bf16_wrapper.calls, WARMUP_RUNS + TIMED_REPETITIONS * 2)
+            self.assertEqual(len(clean_jpeg_rows), 2)
+
+            # Matching undefended clean rows (as run_clean_baseline.py writes).
+            clean_rows = [
+                ResultRow(
+                    example_id=r.example_id,
+                    model="qwen2.5-vl-7b",
+                    vision_encoder="qwen2.5-vl",
+                    attack="none",
+                    eps=0.0,
+                    steps=0,
+                    defense="none",
+                    defense_params={},
+                    adaptive=False,
+                    prediction=r.prediction,
+                    vqa_acc=r.vqa_acc,
+                    target_hit=None,
+                    latency_ms=10.0,
+                    seed=42,
+                )
+                for r in clean_jpeg_rows
+            ]
 
             adv_wrapper = _FakeWrapper(lambda _img, _q: "banana")
             adv_rows = evaluate_subset(
@@ -154,10 +184,32 @@ class Qwen7BTests(unittest.TestCase):
             self.assertTrue(all(r.target_hit is True for r in adv_rows))
             self.assertTrue(all(r.defense_params == {"quality": 75} for r in adv_rows))
 
+            # End-to-end 4-bit model name check
+            four_bit_wrapper = _FakeWrapper(
+                lambda _img, _q: "banana", name="qwen2.5-vl-7b-4bit"
+            )
+            four_bit_rows = evaluate_subset(
+                four_bit_wrapper,
+                dataset,
+                attack="clip_spectral",
+                eps=8 / 255,
+                steps=50,
+                vision_encoder="openai/clip-vit-large-patch14-336",
+                defense_name="none",
+                adv_dir=adv_dir,
+                seed=42,
+            )
+            self.assertTrue(all(r.model == "qwen2.5-vl-7b-4bit" for r in four_bit_rows))
+
+            # CLI validation checks
             with self.assertRaises(ValueError):
-                evaluate_subset(clean_wrapper, dataset, attack="none", adv_dir=adv_dir)
+                evaluate_subset(bf16_wrapper, dataset, attack="none", defense_name="jpeg", adv_dir=adv_dir)
             with self.assertRaises(ValueError):
-                evaluate_subset(clean_wrapper, dataset, attack="clip_spectral", adv_dir=None)
+                evaluate_subset(bf16_wrapper, dataset, attack="clip_spectral", eps=8 / 255, steps=50, adv_dir=None)
+            with self.assertRaises(ValueError):
+                evaluate_subset(bf16_wrapper, dataset, attack="clip_spectral", eps=0.0, steps=50, adv_dir=adv_dir)
+            with self.assertRaises(ValueError):
+                evaluate_subset(bf16_wrapper, dataset, attack="clip_spectral", eps=8 / 255, steps=0, adv_dir=adv_dir)
 
             summaries = aggregate_rows(clean_rows + clean_jpeg_rows + adv_rows)
             self.assertEqual(len(summaries), 3)
