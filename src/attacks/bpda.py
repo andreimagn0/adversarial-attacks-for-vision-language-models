@@ -7,7 +7,9 @@ forward pass and treats it as the identity in the backward pass.
 ``BPDAPGD`` is :class:`src.attacks.PGD` with a ``BPDADefense`` inside the loop;
 it is the adaptive attack for #27. Its ``name`` stays ``"pgd"``: result rows
 tell adaptive runs apart by ``adaptive=True`` and the defense fields, which the
-#24 runner fills in from its config.
+#24 runner fills in from its config. BPDA is only used for defenses that detach
+(JPEG, bit depth), so ``adaptive=True`` with ``defense="jpeg"`` or
+``"bit_depth"`` always means BPDA; differentiable defenses are refused.
 """
 
 from __future__ import annotations
@@ -59,9 +61,17 @@ class BPDADefense:
     :func:`src.attacks.loss_fn`), or use :class:`BPDAPGD`.
     """
 
+    # Marks gradients through this defense as approximate (Attack.config).
+    gradient = "bpda"
+
     def __init__(self, defense: Defense) -> None:
         if not callable(getattr(defense, "defend", None)):
             raise TypeError("defense must implement a callable defend(x) method")
+        if getattr(defense, "differentiable", None) is True:
+            raise ValueError(
+                f"{type(defense).__name__} is differentiable; attack it through its "
+                "real gradient instead of BPDA"
+            )
         self.defense = defense
 
     def defend(self, x: Tensor) -> Tensor:
@@ -75,8 +85,8 @@ class BPDADefense:
         return f"BPDADefense({type(self.defense).__name__})"
 
     def describe(self) -> dict[str, Any]:
-        """The wrapped defense's description, marked as BPDA (for ``Attack.config``)."""
-        return {**describe_defense(self.defense), "gradient": "bpda"}
+        """The wrapped defense's ``{name, params}``; ``gradient`` marks the BPDA."""
+        return describe_defense(self.defense)
 
 
 class BPDAPGD(PGD):

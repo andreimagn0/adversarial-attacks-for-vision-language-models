@@ -234,8 +234,8 @@ def loss_fn(
 
     Raises ``ValueError``/``TypeError`` on invalid arguments, on a tokenizer
     boundary mismatch, if the processor's image grid or image placeholder
-    count does not match ``x``, or if ``defense`` changes the image shape or
-    cuts the gradient path to ``x``.
+    count does not match ``x``, or if ``defense`` changes the image's shape,
+    dtype or device, leaves [0, 1], or cuts the gradient path to ``x``.
     """
     _check_arguments(model, x, answer, mode)
     height, width = x.shape[-2:]
@@ -244,17 +244,25 @@ def loss_fn(
     with torch.enable_grad():
         model_in = x
         if defense is not None:
+            name = type(getattr(defense, "__self__", defense)).__name__
             model_in = defense(x)
-            if not isinstance(model_in, Tensor) or model_in.shape != x.shape:
+            if (
+                not isinstance(model_in, Tensor)
+                or (model_in.shape, model_in.dtype, model_in.device)
+                != (x.shape, x.dtype, x.device)
+            ):
                 raise ValueError(
-                    f"defense {type(defense).__name__} must return a tensor of "
-                    f"shape {tuple(x.shape)}"
+                    f"defense {name} must return a tensor with the shape, dtype and "
+                    f"device of x ({tuple(x.shape)}, {x.dtype}, {x.device})"
                 )
             if not model_in.requires_grad:
                 raise ValueError(
-                    f"defense {type(defense).__name__} cut the gradient path to x; "
+                    f"defense {name} cut the gradient path to x; "
                     "wrap non-differentiable defenses (JPEG, bit depth) in BPDADefense"
                 )
+            low, high = model_in.detach().aminmax()
+            if not (low.item() >= 0 and high.item() <= 1):
+                raise ValueError(f"defense {name} returned values outside [0, 1]")
         pixel_values, grid_thw = to_qwen_inputs(
             model_in, image_processor.image_mean, image_processor.image_std
         )
@@ -302,7 +310,8 @@ def loss_fn(
             model.train(was_training)
         if grad is None:  # only possible with a defense that ignores x
             raise ValueError(
-                f"defense {type(defense).__name__} output does not depend on x; "
+                f"defense {type(getattr(defense, '__self__', defense)).__name__} "
+                "output does not depend on x; "
                 "no gradient reaches the image"
             )
 

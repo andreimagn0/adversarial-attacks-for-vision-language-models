@@ -42,52 +42,92 @@ from .losses import MODES, TARGET_STRING, loss_fn, untargeted_label
 _SCALARS = (bool, int, float, str, type(None))
 
 
-def describe_defense(defense: Any) -> dict[str, Any]:
-    """JSON-ready ``{"name", "params"}`` for a defense, for :meth:`Attack.config`.
+def _is_defense(value: Any) -> bool:
+    return callable(getattr(value, "defend", None))
 
-    Uses the defense's own ``describe()`` if it has one (wrappers such as
-    ``BPDADefense`` do). Otherwise ``name`` is the defense's runner name (the
-    ``defense`` field of result rows, e.g. ``"jpeg"``) and ``params`` its public
-    attributes, e.g. ``{"name": "jpeg", "params": {"quality": 75}}``.
+
+def _defense_class(defense: Any) -> str:
+    return type(getattr(defense, "__self__", defense)).__name__
+
+
+def describe_defense(defense: Any) -> dict[str, Any]:
+    """``{"name", "params"}`` for a defense, in the #24 runner's condition format.
+
+    Uses the defense's own ``describe()`` if it has one (``BPDADefense``
+    describes the defense it wraps). Otherwise ``name`` is the defense's runner
+    name (the ``defense`` field of result rows) and ``params`` its constructor
+    arguments, read back from attributes of the same name, e.g.
+    ``{"name": "jpeg", "params": {"quality": 75}}``.
 
     Raises ``TypeError`` rather than give two different defenses the same
-    description: for a plain function, or a public attribute that is not a
-    scalar, a list of scalars, or another defense.
+    description: if a constructor argument has no matching attribute, or its
+    value is not a scalar, a list of scalars, or another defense.
     """
     describe = getattr(defense, "describe", None)
     if callable(describe):
         return describe()
-    if inspect.isroutine(defense) or not hasattr(defense, "__dict__"):
-        raise TypeError(
-            f"cannot describe defense {defense!r}; use a class with a describe() method"
-        )
+    if not _is_defense(defense):
+        raise TypeError(f"defense must have a defend(x) method, got {defense!r}")
     params: dict[str, Any] = {}
-    for key, value in vars(defense).items():
-        if key.startswith("_"):
+    signature = inspect.signature(type(defense).__init__)
+    for key, parameter in list(signature.parameters.items())[1:]:
+        if parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD):
             continue
+        if not hasattr(defense, key):
+            raise TypeError(
+                f"cannot record {type(defense).__name__}({key}=...): no attribute "
+                f"{key!r}; give the defense a describe() method"
+            )
+        value = getattr(defense, key)
         if isinstance(value, tuple):
             value = list(value)
         if isinstance(value, _SCALARS) or (
             isinstance(value, list) and all(isinstance(v, _SCALARS) for v in value)
         ):
             params[key] = value
-        elif callable(getattr(value, "defend", None)):
+        elif _is_defense(value):
             params[key] = describe_defense(value)
         else:
             raise TypeError(
-                f"cannot describe {type(defense).__name__}.{key} "
+                f"cannot record {type(defense).__name__}.{key} "
                 f"({type(value).__name__}); give the defense a describe() method"
             )
     return {"name": getattr(defense, "name", type(defense).__name__), "params": params}
 
 
-def reset_defense(defense: Any) -> None:
-    """Reseed a random defense (and any defense it wraps) that has ``reset_seed``."""
-    while defense is not None:
-        reset = getattr(defense, "reset_seed", None)
-        if callable(reset):
-            reset()
-        defense = getattr(defense, "defense", None)
+def check_defense(defense: Any) -> None:
+    """Refuse a defense the gradient attacks cannot use or record correctly.
+
+    Walks the defense and every defense it holds:
+
+    - each must have a ``defend(x)`` method;
+    - random defenses (those with ``reset_seed``, e.g. random resize/pad) are
+      refused: their draws need Expectation over Transformation (#28);
+    - defenses marked ``differentiable = False`` (JPEG, bit depth) are refused
+      unless they sit inside :class:`src.attacks.bpda.BPDADefense`;
+    - the defense must be describable (:func:`describe_defense`).
+    """
+
+    def walk(d: Any, under_bpda: bool) -> None:
+        if not _is_defense(d):
+            raise TypeError(f"defense must have a defend(x) method, got {type(d).__name__}")
+        if callable(getattr(d, "reset_seed", None)):
+            raise ValueError(
+                f"{type(d).__name__} is random; random defenses need EOT (#28), "
+                "not this defense hook"
+            )
+        if not under_bpda and getattr(d, "differentiable", True) is False:
+            raise ValueError(
+                f"{type(d).__name__} detaches its output, so no gradient reaches "
+                "the image; wrap it in BPDADefense (or use BPDAPGD)"
+            )
+        inside = under_bpda or getattr(d, "gradient", None) == "bpda"
+        for value in getattr(d, "__dict__", {}).values():
+            if _is_defense(value):
+                walk(value, inside)
+
+    walk(defense, False)
+    describe_defense(defense)
 
 
 class Attack(ABC):
@@ -100,13 +140,12 @@ class Attack(ABC):
         alpha: step size in the same units. Defaults to ``eps`` (one full step).
         steps: number of gradient steps, at least 1.
         mode: ``"untargeted"`` or ``"targeted"``.
-        defense: optional callable applied to the image inside :func:`loss_fn`,
-            before the model's preprocessing. It must keep a gradient path to
-            the image: defenses marked ``differentiable = False`` (JPEG, bit
-            depth) are refused here and must be wrapped in
-            :class:`src.attacks.bpda.BPDADefense`. A defense with
-            ``reset_seed()`` is reseeded before each label and each run, so a
-            resumed run repeats its draws. Recorded in :meth:`config`.
+        defense: optional defense (an object with ``defend(x)``) applied to the
+            image inside :func:`loss_fn`, before the model's preprocessing.
+            Checked by :func:`check_defense` when the attack is built: JPEG and
+            bit depth must be wrapped in :class:`src.attacks.bpda.BPDADefense`,
+            and random defenses are refused (EOT, #28). Recorded in
+            :meth:`config`.
 
     Subclasses set ``name`` (the ``attack`` value in the results JSONL) and
     implement :meth:`run`. After each ``run``, ``losses`` holds the objective
@@ -139,13 +178,7 @@ class Attack(ABC):
         self.steps = steps
         self.mode = mode
         if defense is not None:
-            if not callable(defense):
-                raise TypeError(f"defense must be callable, got {type(defense).__name__}")
-            if getattr(defense, "differentiable", True) is False:
-                raise ValueError(
-                    f"{type(defense).__name__} detaches its output, so no gradient "
-                    "reaches the image; wrap it in BPDADefense (or use BPDAPGD)"
-                )
+            check_defense(defense)
         self.defense = defense
         self.losses: list[float] = []
 
@@ -174,9 +207,8 @@ class Attack(ABC):
         if self.mode == "targeted":
             return TARGET_STRING
         if self.defense is not None:
-            self.reset_defense()
             with torch.no_grad():
-                x = self.defense(x.detach())
+                x = self.defense.defend(x.detach())
         return untargeted_label(self.vlm, x, question, human_answers)
 
     def config(self) -> dict[str, Any]:
@@ -184,6 +216,9 @@ class Attack(ABC):
         params: dict[str, Any] = {"alpha": self.alpha, "mode": self.mode}
         if self.defense is not None:
             params["defense"] = describe_defense(self.defense)
+            gradient = getattr(self.defense, "gradient", None)
+            if gradient is not None:  # e.g. "bpda": not the defense's own gradient
+                params["defense_gradient"] = gradient
         return {
             "name": self.name,
             "eps": self.eps,
@@ -193,13 +228,9 @@ class Attack(ABC):
 
     # Helpers for subclasses -------------------------------------------------
 
-    def reset_defense(self) -> None:
-        """Reseed a random defense; attacks that take a defense call this in ``run``."""
-        reset_defense(self.defense)
-
     def gradient(self, x: Tensor, question: str, answer: str) -> Tensor:
         """Gradient of the objective (to maximize) at ``x``; logs the loss."""
-        kwargs = {"defense": self.defense} if self.defense is not None else {}
+        kwargs = {"defense": self.defense.defend} if self.defense is not None else {}
         loss, grad = loss_fn(
             self.vlm.model,
             self.vlm.processor,

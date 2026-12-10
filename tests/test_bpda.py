@@ -8,7 +8,6 @@ from unittest.mock import patch
 import torch
 
 from src.attacks import BPDADefense, BPDAPGD, PGD, bpda_apply
-from src.attacks.attack import describe_defense
 from src.defenses import (
     BitDepthDefense, GaussianBlurDefense, JPEGDefense, RandomResizePadDefense,
 )
@@ -117,32 +116,36 @@ class BPDATests(unittest.TestCase):
         self.assertNotIn("defense", PGD(_DummyVLM(), eps=8 / 255).config()["params"])
         cases = (
             (BPDAPGD(_DummyVLM(), eps=8 / 255, defense=JPEGDefense(quality=50)),
-             {"name": "jpeg", "params": {"quality": 50}, "gradient": "bpda"}),
+             {"name": "jpeg", "params": {"quality": 50}}, "bpda"),
             (BPDAPGD(_DummyVLM(), eps=8 / 255, defense=BitDepthDefense(bits=3)),
-             {"name": "bit_depth", "params": {"bits": 3}, "gradient": "bpda"}),
+             {"name": "bit_depth", "params": {"bits": 3}}, "bpda"),
             (PGD(_DummyVLM(), eps=8 / 255, defense=GaussianBlurDefense(sigma=1.5)),
-             {"name": "gaussian_blur", "params": {"sigma": 1.5, "kernel_size": 11}}),
+             {"name": "gaussian_blur", "params": {"sigma": 1.5}}, None),
         )
-        for attack, expected in cases:
+        for attack, expected, gradient in cases:
             with self.subTest(defense=expected["name"]):
-                self.assertEqual(attack.config()["params"]["defense"], expected)
+                params = attack.config()["params"]
+                # Same {name, params} format as a #24 runner defense condition.
+                self.assertEqual(params["defense"], expected)
+                self.assertEqual(params.get("defense_gradient"), gradient)
 
+    def test_bpda_refuses_differentiable_defenses(self):
+        blur = GaussianBlurDefense(sigma=1.0)
+        with self.assertRaisesRegex(ValueError, "real gradient"):
+            BPDADefense(blur)
+        with self.assertRaisesRegex(ValueError, "real gradient"):
+            BPDAPGD(_DummyVLM(), eps=8 / 255, defense=blur)
 
-class _CountingDefense:
-    """Differentiable identity that counts reseeds."""
+class _Wrapper:
+    """A defense that holds another defense under a name other than ``defense``."""
 
-    name = "counting"
+    name = "wrapper"
 
-    def __init__(self):
-        self.resets = 0
-
-    def reset_seed(self):
-        self.resets += 1
+    def __init__(self, inner):
+        self.inner = inner
 
     def defend(self, x):
-        return x * 1
-
-    __call__ = defend
+        return self.inner.defend(x)
 
 
 def _fake_loss_fn(_model, _processor, x_in, _q, _a, _mode, *, defense=None):
@@ -158,73 +161,50 @@ class DefenseHookTests(unittest.TestCase):
             with self.subTest(defense=type(defense).__name__):
                 with self.assertRaisesRegex(ValueError, "BPDADefense"):
                     PGD(_DummyVLM(), eps=8 / 255, defense=defense)
-        with self.assertRaises(TypeError):
-            PGD(_DummyVLM(), eps=8 / 255, defense=object())
+                with self.assertRaisesRegex(ValueError, "BPDADefense"):
+                    PGD(_DummyVLM(), eps=8 / 255, defense=_Wrapper(defense))
         # Differentiable defenses and BPDA-wrapped ones are accepted.
         PGD(_DummyVLM(), eps=8 / 255, defense=GaussianBlurDefense(sigma=1.0))
         PGD(_DummyVLM(), eps=8 / 255, defense=BPDADefense(JPEGDefense(quality=75)))
+        PGD(_DummyVLM(), eps=8 / 255, defense=_Wrapper(BPDADefense(BitDepthDefense(bits=4))))
 
-    def test_random_defense_reseeded_before_label_and_each_run(self):
-        x = torch.rand(1, 3, 16, 16)
-        for wrap in (False, True):
-            with self.subTest(bpda=wrap):
-                inner = _CountingDefense()
-                defense = BPDADefense(inner) if wrap else inner
-                attack = PGD(_DummyVLM(), eps=8 / 255, steps=2, defense=defense)
-                with patch("src.attacks.attack.untargeted_label", return_value="dog"):
-                    attack.label(x, "q")
-                self.assertEqual(inner.resets, 1)
-                with patch("src.attacks.attack.loss_fn", side_effect=_fake_loss_fn):
-                    attack.run(x, "q", "dog")
-                self.assertEqual(inner.resets, 2)
+    def test_random_defense_refused(self):
+        rrp = RandomResizePadDefense(scale_range=(0.9, 1.1), seed=0)
+        for defense in (rrp, _Wrapper(rrp), RandomResizePadDefense()):
+            with self.subTest(defense=repr(defense)):
+                with self.assertRaisesRegex(ValueError, "EOT"):
+                    PGD(_DummyVLM(), eps=8 / 255, defense=defense)
 
-    def test_random_defense_run_repeats_after_other_examples(self):
-        # A resumed run must craft the same image for an example regardless of
-        # what ran before it.
-        x_a, x_b = torch.rand(1, 3, 32, 32), torch.rand(1, 3, 32, 32)
-        attack = PGD(
-            _DummyVLM(), eps=8 / 255, steps=3,
-            defense=RandomResizePadDefense(scale_range=(0.9, 1.1), seed=0),
-        )
-        with patch("src.attacks.attack.loss_fn", side_effect=_fake_loss_fn):
-            alone = attack.run(x_b, "q", "dog")
-            attack.run(x_a, "q", "dog")
-            after_a = attack.run(x_b, "q", "dog")
-        torch.testing.assert_close(alone, after_a, rtol=0, atol=0)
-
-    def test_describe_defense_refuses_ambiguous_descriptions(self):
-        with self.assertRaises(TypeError):
-            describe_defense(lambda x: x)
+    def test_defense_must_be_a_describable_defense(self):
+        for bad in (object(), lambda x: x):
+            with self.assertRaises(TypeError):
+                PGD(_DummyVLM(), eps=8 / 255, defense=bad)
 
         class _Opaque:
-            def __init__(self):
-                self.kernel = torch.ones(3)
+            def __init__(self, kernel_size=3):
+                self.kernel = torch.ones(kernel_size)
 
             def defend(self, x):
                 return x
 
-        with self.assertRaises(TypeError):
-            describe_defense(_Opaque())
+        with self.assertRaises(TypeError):  # refused when built, not at config()
+            PGD(_DummyVLM(), eps=8 / 255, defense=_Opaque())
 
-        class _Wrapper:
-            def __init__(self, inner):
-                self.inner = inner
-
-            def defend(self, x):
-                return self.inner.defend(x)
-
+    def test_defend_only_defense_is_used_for_label_and_gradient(self):
+        x = torch.rand(1, 3, 16, 16)
+        defense = _Wrapper(GaussianBlurDefense(sigma=0.5))
+        attack = PGD(_DummyVLM(), eps=8 / 255, steps=2, defense=defense)
         self.assertEqual(
-            describe_defense(_Wrapper(GaussianBlurDefense(sigma=0.5))),
-            {"name": "_Wrapper",
-             "params": {"inner": {"name": "gaussian_blur",
-                                  "params": {"sigma": 0.5, "kernel_size": 5}}}},
+            attack.config()["params"]["defense"],
+            {"name": "wrapper",
+             "params": {"inner": {"name": "gaussian_blur", "params": {"sigma": 0.5}}}},
         )
-        self.assertEqual(
-            describe_defense(RandomResizePadDefense(scale_range=(0.9, 1.1), seed=4)),
-            {"name": "random_resize_pad",
-             "params": {"scale_range": [0.9, 1.1], "target_size": None,
-                        "pad_value": 0.0, "seed": 4}},
-        )
+        with patch("src.attacks.attack.untargeted_label", return_value="dog") as label:
+            attack.label(x, "q")
+        torch.testing.assert_close(label.call_args.args[1], defense.defend(x))
+        with patch("src.attacks.attack.loss_fn", side_effect=_fake_loss_fn) as loss:
+            attack.run(x, "q", "dog")
+        self.assertEqual(loss.call_count, 2)
 
 
 if __name__ == "__main__":

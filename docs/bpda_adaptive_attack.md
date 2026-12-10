@@ -23,10 +23,15 @@
   attack = BPDAPGD(vlm, eps=8 / 255, steps=10, defense=JPEGDefense(75), seed=seed)
   ```
   This is the same as `PGD(..., defense=BPDADefense(JPEGDefense(75)))`.
-  `JPEGDefense` and `BitDepthDefense` are marked `differentiable = False`, so
-  passing either to `PGD` without the wrapper raises a `ValueError` when the
-  attack is built. A custom defense that detaches its output without that mark
-  is caught by `loss_fn` on the first gradient step.
+- **Checks when the attack is built** (`check_defense`):
+  - `JPEGDefense` and `BitDepthDefense` are marked `differentiable = False`.
+    Passing either to `PGD` without `BPDADefense`, directly or inside another
+    defense, raises a `ValueError`. A custom defense that detaches its output
+    without that mark is caught by `loss_fn` on the first gradient step.
+  - `BPDADefense` and `BPDAPGD` refuse differentiable defenses (Gaussian blur):
+    those are attacked through their real gradient.
+  - Random defenses (`RandomResizePadDefense`, or anything with `reset_seed`)
+    are refused. They need Expectation over Transformation, which is #28.
 
 ## Settings
 The plan runs adaptive attacks as PGD-10 at `eps = 8/255` only. `PGD` and
@@ -35,8 +40,11 @@ The plan runs adaptive attacks as PGD-10 at `eps = 8/255` only. `PGD` and
 ## Running and logging
 The attack name stays `pgd`. Result rows mark adaptive runs with
 `adaptive=True` and the `defense`/`defense_params` fields, and `config()`
-records the defense under `params["defense"]`, using the runner's defense name
-(e.g. `{"name": "jpeg", "params": {"quality": 75}, "gradient": "bpda"}`).
+records the defense under `params["defense"]` in the runner's condition format
+(e.g. `{"name": "jpeg", "params": {"quality": 75}}`), plus
+`params["defense_gradient"] = "bpda"` when BPDA is used. Since BPDA only wraps
+detaching defenses, `adaptive=True` with `defense` `jpeg` or `bit_depth`
+always means BPDA.
 `scripts/run_attack.py` logs every row as undefended and refuses an attack that
 has a defense. Defended and adaptive runs go through the #24 runner
 (`src.eval.runner`), which crafts a separate image per defense for adaptive

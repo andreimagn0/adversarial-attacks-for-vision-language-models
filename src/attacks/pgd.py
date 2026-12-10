@@ -88,7 +88,6 @@ class PGD(Attack):
     def run(self, x: Tensor, question: str, answer: str) -> Tensor:
         self.check_input(x)
         self.losses = []
-        self.reset_defense()
         x_clean = x.detach()
         if self.eps == 0:
             return x_clean.clone()
