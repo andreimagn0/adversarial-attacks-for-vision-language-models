@@ -156,45 +156,65 @@ def logged_copies(log_rows: Iterable[dict[str, Any]]) -> dict[tuple, set[int]]:
     return copies
 
 
-def record_copies(
-    out_dir: Path,
-    rows: Sequence[ResultRow],
-    logged: dict[tuple, set[int]],
-    refresh: Iterable[tuple] = (),
-    extend: Iterable[tuple] = (),
-) -> tuple[dict[tuple, list[int]], list[tuple]]:
-    """Keep ``<out_dir>/spectral_copies.json`` in step with the spectral result rows.
-
-    Keys are conditions ``(model, attack, eps, steps, seed)``. A condition in
-    ``refresh`` (all its rows were just written) takes the copies in ``logged``.
-    One in ``extend`` (some rows just written, others from before) adds them to
-    its recorded copies. Any other condition keeps its recorded value, or takes
-    the logged one if it has none yet. Returns the record and the conditions
-    whose recorded copies differ from ``logged``: some of their rows come from
-    images crafted with other copies.
-    """
+def load_copies(out_dir: Path) -> dict[tuple, list[int]]:
+    """``<out_dir>/spectral_copies.json`` as ``{(model, attack, eps, steps, seed): copies}``."""
     path = out_dir / COPIES_FILE
-    record: dict[tuple, list[int]] = {}
-    if path.exists():
-        for entry in json.loads(path.read_text(encoding="utf-8")):
-            key = (entry["model"], entry["attack"], entry["eps"], entry["steps"], entry["seed"])
-            record[key] = entry["copies"]
-    refresh, extend = set(refresh), set(extend)
+    if not path.exists():
+        return {}
+    return {(e["model"], e["attack"], e["eps"], e["steps"], e["seed"]): e["copies"]
+            for e in json.loads(path.read_text(encoding="utf-8"))}
+
+
+def save_copies(out_dir: Path, record: dict[tuple, list[int]]) -> None:
+    if record:
+        entries = [dict(zip(("model", "attack", "eps", "steps", "seed"), key), copies=copies)
+                   for key, copies in sorted(record.items())]
+        (out_dir / COPIES_FILE).write_text(json.dumps(entries, indent=1) + "\n",
+                                           encoding="utf-8", newline="\n")
+
+
+def prepare_copies(
+    out_dir: Path, logged: dict[tuple, set[int]], new: Iterable[tuple], extended: Iterable[tuple],
+) -> None:
+    """Record the copies of conditions a run is about to write rows for, before it starts.
+
+    ``new`` conditions (no rows yet) take the logged copies. ``extended`` ones
+    (some rows already) add them to what is recorded, so images crafted with
+    other copies than the earlier rows show up as a mismatch. Written before the
+    first row, so a crash does not lose it. Keys are ``(model, attack, eps, steps, seed)``.
+    """
+    record = load_copies(out_dir)
+    for key in new:
+        if logged.get(key[1:]):
+            record[key] = sorted(logged[key[1:]])
+    for key in extended:
+        if logged.get(key[1:]):
+            record[key] = sorted(set(record.get(key, ())) | logged[key[1:]])
+    out_dir.mkdir(parents=True, exist_ok=True)
+    save_copies(out_dir, record)
+
+
+def record_copies(
+    out_dir: Path, rows: Sequence[ResultRow], logged: dict[tuple, set[int]],
+) -> tuple[dict[tuple, list[int]], list[tuple]]:
+    """The copies record for the spectral result rows, and its mismatches with ``logged``.
+
+    A spectral condition with no record yet (rows written before the record
+    existed) takes the logged copies. Returns the record and the conditions whose
+    recorded copies differ from ``logged``: some of their rows come from images
+    crafted with other copies.
+    """
+    record = load_copies(out_dir)
     conditions = {(r.model, r.attack, r.eps, r.steps, r.seed) for r in rows
                   if r.attack not in (CLEAN, NOISE) and split_attack_name(r.attack)[0] == "spectral"}
     mismatched = []
     for key in sorted(conditions):
         now = sorted(logged.get(key[1:], ()))
-        if now and (key in refresh or key not in record):
+        if now and key not in record:
             record[key] = now
-        elif now and key in extend:
-            record[key] = sorted(set(record[key]) | set(now))
-        if now and record.get(key) != now:
+        elif now and record[key] != now:
             mismatched.append(key)
-    entries = [dict(zip(("model", "attack", "eps", "steps", "seed"), key), copies=copies)
-               for key, copies in sorted(record.items())]
-    if entries:
-        path.write_text(json.dumps(entries, indent=1) + "\n", encoding="utf-8", newline="\n")
+    save_copies(out_dir, record)
     return record, mismatched
 
 
@@ -448,26 +468,31 @@ def compute_note(
             if not per_step:
                 per_step, assumed = {SPECTRAL_DEFAULT_COPIES}, True
         passes.setdefault(variant, set()).update(int(s["steps"]) * n for n in per_step)
-    if "spectral" not in passes or len(passes) < 2:
-        return []
-    listed = ", ".join(f"{variant} {'/'.join(map(str, sorted(n)))}" for variant, n in sorted(passes.items()))
-    source = (f"{SPECTRAL_DEFAULT_COPIES}, the #20 default, assumed where the attack logs were not read"
-              if assumed else f"from the attack logs, as recorded in `{COPIES_FILE}`")
-    lines = [
-        "",
-        "`steps` counts optimizer steps, not compute. Each spectral step averages the gradient over",
-        f"several spectrum-transformed copies ({source}),",
-        f"so the forward/backward passes per image are: {listed}.",
-        "The variants are not compared at equal compute.",
-    ]
+    lines = []
+    if "spectral" in passes and len(passes) >= 2:
+        lines += compute_lines(passes, assumed)
     if mismatched:
         lines += [
+            "",
             f"**Warning:** the attack logs read for this summary give other copies than the rows of "
             f"{len(mismatched)} spectral condition(s) were made with,",
             "so those images were re-crafted after evaluation. The rows and this note keep the old",
             "images' values; evaluate the new images into a new `--out`.",
         ]
     return lines
+
+
+def compute_lines(passes: dict[str, set[int]], assumed: bool) -> list[str]:
+    listed = ", ".join(f"{variant} {'/'.join(map(str, sorted(n)))}" for variant, n in sorted(passes.items()))
+    source = (f"{SPECTRAL_DEFAULT_COPIES}, the #20 default, assumed where the attack logs were not read"
+              if assumed else f"from the attack logs, as recorded in `{COPIES_FILE}`")
+    return [
+        "",
+        "`steps` counts optimizer steps, not compute. Each spectral step averages the gradient over",
+        f"several spectrum-transformed copies ({source}),",
+        f"so the forward/backward passes per image are: {listed}.",
+        "The variants are not compared at equal compute.",
+    ]
 
 
 def mcnemar_exact(only_a: int, only_b: int) -> float:
@@ -569,15 +594,11 @@ def paired_test_lines(clean_by_seed: dict[tuple[str, int], dict[str, bool]],
 def summarize(
     out_dir: str | Path,
     attacks_dir: Optional[str | Path] = None,
-    refresh: Iterable[tuple] = (),
-    extend: Iterable[tuple] = (),
 ) -> str:
     """Write ``summary.csv`` and ``summary.md`` from every ``*.jsonl`` in ``out_dir``.
 
     With ``attacks_dir``, the spectral ``copies`` in its attack logs update
-    ``spectral_copies.json`` (see :func:`record_copies`: ``refresh`` are the
-    conditions whose rows were all just written, ``extend`` those with only some
-    just written) for the compute note.
+    ``spectral_copies.json`` (see :func:`record_copies`) for the compute note.
     """
     out_dir = Path(out_dir)
     files = sorted(out_dir.glob("*.jsonl"))
@@ -587,7 +608,7 @@ def summarize(
     summaries = aggregate_rows(rows)
     write_summary_csv(summaries, out_dir / "summary.csv")
     logged = logged_copies(read_attack_logs(attacks_dir)) if attacks_dir is not None else {}
-    copies, mismatched = record_copies(out_dir, rows, logged, refresh, extend)
+    copies, mismatched = record_copies(out_dir, rows, logged)
     table = markdown_table(rows, summaries, copies, mismatched)
     (out_dir / "summary.md").write_text(table, encoding="utf-8", newline="\n")
     return table
@@ -634,7 +655,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     def load_image(example: VQAExample) -> torch.Tensor:
         return load_clean(images_dir / example.image_filename)
 
-    items = build_items(examples, read_attack_logs(args.attacks), args.attacks,
+    log_rows = read_attack_logs(args.attacks)
+    items = build_items(examples, log_rows, args.attacks,
                         clean_seed=args.seed, noise_control=args.noise_control)
     coverage = Counter((i.attack, i.eps) for i in items if i.png is not None)
     if not coverage:
@@ -658,6 +680,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(f"{args.model}: {len(items) - len(pending)} rows already done, {len(pending)} to run")
 
     if pending:
+        writing = {(args.model, i.attack, i.eps, i.steps, i.seed) for i in pending if i.png is not None}
+        earlier = {(args.model, *key[1:]) for key in done}
+        prepare_copies(args.out, logged_copies(log_rows), writing - earlier, writing & earlier)
+
         from src.models import load_model
 
         vlm = load_model(args.model, device=args.device, seed=args.seed)
@@ -667,10 +693,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             synchronize=torch.cuda.synchronize if cuda else lambda: None, warmup=args.warmup,
         )
 
-    written = {(args.model, i.attack, i.eps, i.steps, i.seed) for i in pending if i.png is not None}
-    earlier = {(args.model, *key[1:]) for key in done}
     print()
-    print(summarize(args.out, args.attacks, refresh=written - earlier, extend=written & earlier))
+    print(summarize(args.out, args.attacks))
     return 0
 
 

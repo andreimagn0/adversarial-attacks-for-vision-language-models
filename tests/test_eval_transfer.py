@@ -346,10 +346,19 @@ class PairedTestTests(TempCase):
         table = et.summarize(self.fx.out, self.fx.attacks)  # nothing re-evaluated
         self.assertIn("spectral 50.", table)
         self.assertIn("**Warning:** the attack logs read for this summary give other copies", table)
-        key = (LLAVA, f"embed_spectral@{SHARED}", 8 / 255, 10, 0)
-        table = et.summarize(self.fx.out, self.fx.attacks, refresh={key})  # rows rewritten
-        self.assertIn("spectral 400.", table)
-        self.assertNotIn("**Warning:**", table)
+
+    def test_recrafted_copies_warn_without_another_variant(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8, variant="spectral", steps=10, copies=5)
+        et.evaluate(self.fx.items(), red_unless_brighter, load_image=self.fx.load_image,
+                    model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
+        self.assertNotIn("**Warning:**", et.summarize(self.fx.out, self.fx.attacks))
+        log = self.fx.attacks / SHARED / "attack_log.jsonl"
+        log.write_text(log.read_text(encoding="utf-8").replace('"copies": 5', '"copies": 40'),
+                       encoding="utf-8")
+        table = et.summarize(self.fx.out, self.fx.attacks)
+        self.assertNotIn("counts optimizer steps", table)  # one variant: nothing to compare
+        self.assertIn("**Warning:**", table)
 
     def test_pairs_use_the_clean_run_of_their_seed(self):
         a = (LLAVA, f"embed_pooled@{SHARED}", 8 / 255, 30, 0)
@@ -425,6 +434,31 @@ class MainTests(TempCase):
         record = json.loads((self.fx.out / et.COPIES_FILE).read_text(encoding="utf-8"))
         self.assertEqual([e["copies"] for e in record], [[5, 40]])
         self.assertIn("spectral 50/400.", printed.getvalue())
+        self.assertIn("**Warning:**", printed.getvalue())
+
+    def test_crashed_run_resumed_after_recrafting_warns(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8, variant="spectral", steps=10, copies=5)
+
+        class Crashes(StubVLM):
+            def answer(self, pixels, question):
+                if self.calls >= 5:  # 3 warm-up calls, then clean 11 and spectral 11
+                    raise RuntimeError("out of memory")
+                return super().answer(pixels, question)
+
+        with mock.patch("src.models.load_model", return_value=Crashes()), \
+                redirect_stdout(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                et.main(self.argv())
+        self.assertEqual(len(load_results([self.fx.out / f"{LLAVA}.jsonl"])), 2)
+        log = self.fx.attacks / SHARED / "attack_log.jsonl"
+        log.write_text(log.read_text(encoding="utf-8").replace('"copies": 5', '"copies": 40'),
+                       encoding="utf-8")
+        with mock.patch("src.models.load_model", return_value=StubVLM()), \
+                redirect_stdout(io.StringIO()) as printed:
+            et.main(self.argv())
+        record = json.loads((self.fx.out / et.COPIES_FILE).read_text(encoding="utf-8"))
+        self.assertEqual([e["copies"] for e in record], [[5, 40]])
         self.assertIn("**Warning:**", printed.getvalue())
 
     def test_bad_image_fails_before_loading_a_model(self):
