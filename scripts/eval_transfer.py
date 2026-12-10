@@ -9,7 +9,8 @@ runs the clean image and every attacked image of each selected example through
 one target model, and appends one #10 result row per image to
 ``<out>/<model>.jsonl``. It then writes ``<out>/summary.csv`` (accuracy and ASR
 from ``scripts/aggregate.py``) and ``<out>/summary.md`` over every model file in
-``<out>``. Load one model per process. ``summary.md`` also lists exact McNemar
+``<out>``. Load one model per process, and run the models one after another
+when they share an ``--out`` (each run rewrites ``spectral_copies.json``). ``summary.md`` also lists exact McNemar
 tests between the conditions of each model and eps, and flags differences that
 could be chance.
 

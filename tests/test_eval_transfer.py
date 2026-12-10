@@ -355,6 +355,24 @@ class PairedTestTests(TempCase):
         self.assertIn("spectral 50.", table)
         self.assertIn("**Warning:** the attack logs read for this summary give other copies", table)
 
+    def test_summary_drops_copies_whose_rows_are_gone(self):
+        for q in (11, 22):
+            self.fx.attack(q, 8)
+            self.fx.attack(q, 8, variant="spectral", steps=10, copies=5)
+        for model in (LLAVA, QWEN):
+            et.evaluate(self.fx.items(), red_unless_brighter, load_image=self.fx.load_image,
+                        model=model, output=self.fx.out / f"{model}.jsonl", copies_dir=self.fx.out)
+        record = self.fx.out / et.COPIES_FILE
+        self.assertEqual(len(json.loads(record.read_text(encoding="utf-8"))), 2)
+        (self.fx.out / f"{QWEN}.jsonl").unlink()
+        et.summarize(self.fx.out)
+        self.assertEqual([e["model"] for e in json.loads(record.read_text(encoding="utf-8"))], [LLAVA])
+        rows = [r for r in (self.fx.out / f"{LLAVA}.jsonl").read_text(encoding="utf-8").splitlines()
+                if "embed_spectral" not in r]
+        (self.fx.out / f"{LLAVA}.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
+        et.summarize(self.fx.out)
+        self.assertFalse(record.exists())
+
     def test_recrafted_copies_warn_without_another_variant(self):
         for q in (11, 22):
             self.fx.attack(q, 8, variant="spectral", steps=10, copies=5)
