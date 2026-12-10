@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import json
+import re
 from pathlib import Path
 from typing import Any, Optional
 
@@ -47,28 +48,83 @@ ADAPTIVE_FAMILIES = {
 }
 
 
+# Constructor parameters each defense condition must give, exactly. The runner
+# logs a condition's params as ``defense_params``, so a typo or a missing key
+# must not silently run a default instead.
+DEFENSE_PARAMS = {
+    "jpeg": {"quality"},
+    "gaussian_blur": {"sigma"},
+    "bit_depth": {"bits"},
+    "random_resize_pad": {"scale_min", "scale_max", "target_size"},
+}
+
+
 def build_defense(defense_cfg: Optional[dict[str, Any]], seed: int) -> Optional[Defense]:
-    """Instantiate a pixel-space defense from a runner defense dict."""
+    """Instantiate a pixel-space defense from a runner defense dict.
+
+    Raises ``ValueError`` for an unknown defense, or params that are not
+    exactly the keys in :data:`DEFENSE_PARAMS`.
+    """
     if defense_cfg is None or defense_cfg["name"] == "none":
         return None
     name = defense_cfg["name"]
     params = defense_cfg.get("params", {})
-    if name == "jpeg":
-        return JPEGDefense(quality=int(params.get("quality", 75)))
-    if name == "gaussian_blur":
-        return GaussianBlurDefense(sigma=float(params.get("sigma", 1.0)))
-    if name == "bit_depth":
-        return BitDepthDefense(bits=int(params.get("bits", 4)))
-    if name == "random_resize_pad":
-        return RandomResizePadDefense(
-            scale_range=(
-                float(params.get("scale_min", 0.9)),
-                float(params.get("scale_max", 1.1)),
-            ),
-            target_size=int(params.get("target_size", 336)),
-            seed=seed,
+    if name not in DEFENSE_PARAMS:
+        raise ValueError(f"Unsupported defense: {name!r}")
+    if set(params) != DEFENSE_PARAMS[name]:
+        raise ValueError(
+            f"{name} params must be exactly {sorted(DEFENSE_PARAMS[name])}, got {sorted(params)}"
         )
-    raise ValueError(f"Unsupported defense: {name!r}")
+    if name == "jpeg":
+        return JPEGDefense(quality=params["quality"])
+    if name == "gaussian_blur":
+        return GaussianBlurDefense(sigma=params["sigma"])
+    if name == "bit_depth":
+        return BitDepthDefense(bits=params["bits"])
+    return RandomResizePadDefense(
+        scale_range=(float(params["scale_min"]), float(params["scale_max"])),
+        target_size=params["target_size"],
+        seed=seed,
+    )
+
+
+# Modules whose code decides the crafted images and predictions. Their hashes go
+# into the run identity, so editing any of them starts a new run instead of
+# resuming into old PNGs and rows.
+SOURCE_GLOBS = (
+    "src/eval/whitebox_backend.py",
+    "src/attacks/*.py",
+    "src/defenses/*.py",
+    "src/models/base.py",
+    "src/models/preprocess.py",
+    "src/models/qwen.py",
+)
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def source_sha256() -> dict[str, str]:
+    """``{relative path: sha256}`` for :data:`SOURCE_GLOBS`."""
+    paths = sorted({p for pattern in SOURCE_GLOBS for p in _ROOT.glob(pattern)})
+    return {
+        str(p.relative_to(_ROOT)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths
+    }
+
+
+def pinned_checkpoint(config: dict[str, Any]) -> dict[str, str]:
+    """The model and processor commits from a pinned provenance (see the grid script)."""
+    try:
+        checkpoint = json.loads(config["provenance"])["checkpoint"]
+        if all(
+            isinstance(checkpoint[key], str) and re.fullmatch(r"[0-9a-f]{40}", checkpoint[key])
+            for key in ("revision", "processor_revision")
+        ):
+            return checkpoint
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise ValueError(
+        "provenance must be JSON with checkpoint.revision and checkpoint.processor_revision "
+        "as 40-hex commits; build it with scripts/run_whitebox_grid.py"
+    )
 
 
 def _load_optional_attr(module_name: str, attr_name: str, issue_hint: str) -> Any:
@@ -99,7 +155,14 @@ class WhiteboxBackend:
         self.config = config
         self.images_dir = Path(images_dir)
         self.split = split
-        self._vlm = vlm if vlm is not None else load_model(config["model"], seed=config["seed"])
+        if vlm is None:
+            # Load the exact commits the run identity names, never the hub's latest.
+            checkpoint = pinned_checkpoint(config)
+            vlm = load_model(
+                config["model"], seed=config["seed"], revision=checkpoint["revision"],
+                processor_revision=checkpoint["processor_revision"],
+            )
+        self._vlm = vlm
         self._clean_cache: dict[str, Tensor] = {}
 
     def examples(self, config: dict[str, Any]) -> list[dict[str, Any]]:

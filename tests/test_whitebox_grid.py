@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -53,8 +54,15 @@ class WhiteboxGridTests(unittest.TestCase):
         })
         for name in adaptive:
             self.assertEqual(by_name[name]["attack"]["steps"], 10)
+        # BIM follows the #16 Kurakin schedule; PGD is PGD-10.
+        self.assertEqual(
+            [by_name[f"bim_eps{e}_std"]["attack"]["steps"] for e in (2, 4, 8)], [2, 5, 10]
+        )
+        self.assertEqual(
+            [by_name[f"pgd_eps{e}_std"]["attack"]["steps"] for e in (2, 4, 8)], [10, 10, 10]
+        )
 
-    def test_whitebox_backend_runs_fgsm_and_clean_through_runner(self):
+    def test_whitebox_backend_runs_clean_through_runner(self):
         q_payload = {
             "questions": [
                 {"image_id": 10, "question_id": 100, "question": "What animal?"},
@@ -230,19 +238,66 @@ class RunGridMainTests(unittest.TestCase):
 
         import scripts.run_whitebox_grid as script
 
+        ran = []
+
         def fake_run(cfg, backend, run_dir, warmup):
-            if cfg["adaptive"] and cfg["defenses"][0]["name"] == "random_resize_pad":
-                raise NotImplementedError("src.attacks.eot.EOTPGD is not available yet")
+            ran.append(Path(run_dir).name)
+            # Fail a config that is not the last one, so "later configs still
+            # run" is actually tested.
+            if Path(run_dir).name == "pgd_eps8_adaptive_bpda":
+                raise NotImplementedError("attack not available yet")
             return 0
 
         with tempfile.TemporaryDirectory() as tmpdir, \
+                mock.patch.object(script, "pinned_provenance", return_value="pinned"), \
                 mock.patch.object(script, "create_backend", return_value=object()), \
-                mock.patch.object(script, "run", side_effect=fake_run) as runs, \
+                mock.patch.object(script, "run", side_effect=fake_run), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             code = script.main(["--output-dir", tmpdir])
             self.assertTrue((Path(tmpdir) / "summary.csv").exists())
         self.assertEqual(code, 1)
-        self.assertEqual(runs.call_count, 13)  # later configs still ran
+        self.assertEqual(len(ran), 13)
+        self.assertLess(ran.index("pgd_eps8_adaptive_bpda"), ran.index("pgd_eps8_adaptive_eot"))
+
+    def test_provenance_pins_commits_and_source_hashes(self):
+        from unittest import mock
+
+        import scripts.run_whitebox_grid as script
+        from src.eval.whitebox_backend import pinned_checkpoint
+
+        commit = "a" * 40
+        grid = {"model": "qwen2.5-vl-3b", "provenance": "label-v1"}
+        with mock.patch("src.models.resolve_model_revisions", return_value={
+            "model_id": "Qwen/Qwen2.5-VL-3B-Instruct", "revision": commit,
+            "processor_revision": commit,
+        }):
+            provenance = script.pinned_provenance(grid)
+        record = json.loads(provenance)
+        self.assertEqual(record["label"], "label-v1")
+        self.assertIn("src/eval/whitebox_backend.py", record["source_sha256"])
+        self.assertIn("src/attacks/pgd.py", record["source_sha256"])
+        self.assertEqual(pinned_checkpoint({"provenance": provenance})["revision"], commit)
+        # The backend refuses to load a model from an unpinned provenance.
+        with self.assertRaisesRegex(ValueError, "40-hex"):
+            WhiteboxBackend({"provenance": "label-v1", "model": "qwen2.5-vl-3b", "seed": 0})
+
+
+class BuildDefenseTests(unittest.TestCase):
+    def test_params_must_be_exact(self):
+        from src.eval.whitebox_backend import build_defense
+
+        self.assertEqual(build_defense({"name": "jpeg", "params": {"quality": 50}}, 0).quality, 50)
+        for bad in (
+            {"name": "jpeg", "params": {"qualty": 50}},
+            {"name": "bit_depth", "params": {}},
+            {"name": "gaussian_blur", "params": {"sigma": 1.0, "extra": 1}},
+            {"name": "median", "params": {}},
+        ):
+            with self.subTest(defense=bad):
+                with self.assertRaises(ValueError):
+                    build_defense(bad, 0)
+        with self.assertRaises(ValueError):  # caught when the grid is expanded
+            expand_grid_configs({"defenses": [{"name": "jpeg", "params": {}}]})
 
 
 if __name__ == "__main__":

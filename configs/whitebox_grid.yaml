@@ -5,7 +5,10 @@
 model: qwen2.5-vl-3b
 vision_encoder: qwen2.5-vl
 backend: src.eval.whitebox_backend:create
-provenance: qwen2.5-vl-3b-bf16-whitebox-grid-v1
+provenance: qwen2.5-vl-3b-bf16-whitebox-grid-v1  # label; the script adds model commits + source hashes
+# Optional: pin a model/processor revision (branch, tag or commit). Default: the hub's
+# main, resolved to a commit when the run starts.
+# model_revision: <40-hex commit>
 subset: data/subset_vqav2.json
 seed: 42
 
@@ -44,7 +47,7 @@ standard_attacks:
       - 0.03137254901960784  # 8/255
     params: {target: null}
   - name: bim
-    steps: 10
+    steps: [2, 5, 10]  # Kurakin schedule per eps, as decided in #16 (bim.kurakin_steps)
     eps_list:
       - 0.00784313725490196
       - 0.01568627450980392

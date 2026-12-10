@@ -27,16 +27,60 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.aggregate import aggregate_rows, discover_jsonl_files, write_summary_csv
 from src.eval import load_results
 from src.eval.runner import run, validate_config
-from src.eval.whitebox_backend import ADAPTIVE_FAMILIES, create as create_backend
+from src.eval.runner import canonical
+from src.eval.whitebox_backend import (
+    ADAPTIVE_FAMILIES,
+    build_defense,
+    create as create_backend,
+    source_sha256,
+)
 
 
-def expand_grid_configs(grid: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """Expand ``configs/whitebox_grid.yaml`` into validated runner configs."""
+def pinned_provenance(grid: dict[str, Any]) -> str:
+    """Run provenance: the grid label, immutable model commits and source hashes.
+
+    Resolves the model (and processor) revision to a commit once, so the backend
+    loads exactly that checkpoint. If the hub moves or a source file changes, the
+    provenance changes and the runner refuses to resume into the old directory.
+    """
+    from src.models import resolve_model_revisions
+
+    checkpoint = resolve_model_revisions(
+        grid["model"],
+        revision=grid.get("model_revision"),
+        processor_revision=grid.get("processor_revision"),
+    )
+    return canonical({
+        "label": grid["provenance"],
+        "checkpoint": checkpoint,
+        "source_sha256": source_sha256(),
+    })
+
+
+def _steps_per_eps(atk: dict[str, Any]) -> list[int]:
+    steps = atk["steps"]
+    if isinstance(steps, list):
+        if len(steps) != len(atk["eps_list"]):
+            raise ValueError(f"{atk['name']}: steps list must match eps_list")
+        return [int(s) for s in steps]
+    return [int(steps)] * len(atk["eps_list"])
+
+
+def expand_grid_configs(
+    grid: dict[str, Any], provenance: Optional[str] = None
+) -> list[tuple[str, dict[str, Any]]]:
+    """Expand ``configs/whitebox_grid.yaml`` into validated runner configs.
+
+    ``provenance`` defaults to the YAML label (enough for ``--dry-run`` and
+    tests); real runs pass :func:`pinned_provenance`.
+    """
+    for defense in grid["defenses"]:
+        build_defense(defense, seed=0)  # fail on a bad defense entry before any run
     base = {
         "model": grid["model"],
         "vision_encoder": grid["vision_encoder"],
         "backend": grid["backend"],
-        "provenance": grid["provenance"],
+        "provenance": grid["provenance"] if provenance is None else provenance,
         "subset": grid["subset"],
         "seed": grid["seed"],
         "defenses": grid["defenses"],
@@ -54,7 +98,7 @@ def expand_grid_configs(grid: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
 
     # 2. Standard (non-adaptive) attacks across eps x all defenses
     for atk in grid.get("standard_attacks", []):
-        for eps in atk["eps_list"]:
+        for eps, steps in zip(atk["eps_list"], _steps_per_eps(atk)):
             eps_tag = int(round(float(eps) * 255))
             run_name = f"{atk['name']}_eps{eps_tag}_std"
             cfg = {
@@ -63,7 +107,7 @@ def expand_grid_configs(grid: dict[str, Any]) -> list[tuple[str, dict[str, Any]]
                 "attack": {
                     "name": atk["name"],
                     "eps": float(eps),
-                    "steps": int(atk["steps"]),
+                    "steps": steps,
                     "params": dict(atk.get("params", {})),
                 },
             }
@@ -112,9 +156,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     grid = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
-    configs = expand_grid_configs(grid)
-
     if args.dry_run:
+        configs = expand_grid_configs(grid)
         for run_name, cfg in configs:
             print(
                 f"{run_name}: attack={cfg['attack']['name']} eps={cfg['attack']['eps']} "
@@ -122,6 +165,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
         return 0
 
+    configs = expand_grid_configs(grid, provenance=pinned_provenance(grid))
     out_root = Path(args.output_dir)
     backend = create_backend(configs[0][1])
     skipped = []
