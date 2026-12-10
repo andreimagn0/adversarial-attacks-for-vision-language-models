@@ -332,6 +332,14 @@ class PairedTestTests(TempCase):
         self.assertIn("from the attack logs, as recorded in `spectral_copies.json`", table)
         # The record keeps the value without the logs.
         self.assertIn("passes per image are: pooled 30, spectral 50.", et.summarize(self.fx.out))
+        # A condition with no record next to one with a record: both sources named.
+        self.fx.attack(11, 8, variant="spectral", steps=12)
+        self.fx.attack(22, 8, variant="spectral", steps=12)
+        et.evaluate([i for i in self.fx.items() if i.steps == 12], red_unless_brighter,
+                    load_image=self.fx.load_image, model=LLAVA, output=self.fx.out / f"{LLAVA}.jsonl")
+        table = et.summarize(self.fx.out)
+        self.assertIn("as recorded in `spectral_copies.json`; elsewhere 20, the #20 default, assumed", table)
+        self.assertIn("spectral 50/240.", table)
 
     def test_recrafted_copies_warn_and_keep_the_rows_value(self):
         for q in (11, 22):
@@ -460,6 +468,24 @@ class MainTests(TempCase):
         record = json.loads((self.fx.out / et.COPIES_FILE).read_text(encoding="utf-8"))
         self.assertEqual([e["copies"] for e in record], [[5, 40]])
         self.assertIn("**Warning:**", printed.getvalue())
+
+    def test_a_run_that_writes_no_row_records_nothing(self):
+        self.fx.attack(11, 8)
+        self.fx.attack(11, 8, variant="spectral", steps=10, copies=5)
+        with mock.patch("src.models.load_model", return_value=StubVLM()), \
+                redirect_stdout(io.StringIO()):
+            et.main(self.argv("--n", "1"))
+        log = self.fx.attacks / SHARED / "attack_log.jsonl"
+        log.write_text(log.read_text(encoding="utf-8").replace('"copies": 5', '"copies": 40'),
+                       encoding="utf-8")
+        self.fx.attack(22, 8)
+        self.fx.attack(22, 8, variant="spectral", steps=10, copies=40)
+        with mock.patch("src.models.load_model", side_effect=RuntimeError("no weights")), \
+                redirect_stdout(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                et.main(self.argv())
+        record = json.loads((self.fx.out / et.COPIES_FILE).read_text(encoding="utf-8"))
+        self.assertEqual([e["copies"] for e in record], [[5]])
 
     def test_bad_image_fails_before_loading_a_model(self):
         self.fx.attack(11, 8)
