@@ -5,9 +5,16 @@ For the undefended clean baseline (``--attack none --defense none``), use
 
 Requires ~24 GB VRAM for bf16 (weights alone are ~16.6 GB), or pass
 ``--four-bit`` for 4-bit NF4 LLM inference with the vision tower kept in bf16.
-Latency follows #23 rules: 3 warm-up runs followed by the median of 5
-synchronized repetitions per example (defense + inference timed together),
-scoring the first measured prediction.
+Latency follows #23 rules: ``--warmup`` (default 3) untimed runs on the first
+pending example, then the median of ``--repetitions`` (default 5) synchronized
+repetitions per example (defense + inference timed together), scoring the first
+measured prediction. Use the same ``--repetitions`` as the clean baseline it is
+compared against. Transfer runs whose latency is not analyzed may pass
+``--repetitions 1`` to cut compute roughly fivefold.
+
+Rows are appended to ``--output`` as each example finishes. Re-running the same
+command resumes: example IDs already in the file are skipped. The script refuses
+to append to a file that holds rows from a different condition.
 
 Usage (from repository root, on a GPU node):
     # Clean + JPEG defense on eval split:
@@ -23,6 +30,7 @@ Usage (from repository root, on a GPU node):
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 from statistics import median
 import sys
@@ -43,10 +51,16 @@ from src.defenses import (
     JPEGDefense,
     RandomResizePadDefense,
 )
-from src.eval import ResultRow, VQAv2Subset, load_vqav2_subset, write_results
+from src.eval import (
+    ResultRow,
+    VQAv2Subset,
+    append_result,
+    load_results,
+    load_vqav2_subset,
+)
 from src.eval.vqa_metric import normalize_answer, vqa_accuracy
-from src.models.base import VLMWrapper, prepare_image
-from src.models.qwen import load_qwen_7b, load_qwen_7b_4bit
+from src.models.base import SIDE, VLMWrapper, prepare_image
+from src.models.qwen import NAME_7B, NAME_7B_4BIT, load_qwen_7b, load_qwen_7b_4bit
 
 WARMUP_RUNS = 3
 TIMED_REPETITIONS = 5
@@ -58,6 +72,12 @@ _ALLOWED_DEFENSE_KEYS: dict[str, set[str]] = {
     "bit_depth": {"bits"},
     "random_resize_pad": {"scale_min", "scale_max", "target_size"},
 }
+
+# Row fields that identify one run condition; a resumed file must match all of them.
+_CONDITION_FIELDS = (
+    "model", "vision_encoder", "attack", "eps", "steps", "defense",
+    "defense_params", "adaptive", "seed", "target",
+)
 
 
 def _require_int_param(params: dict[str, Any], key: str, default: int) -> int:
@@ -105,7 +125,10 @@ def build_defense(
         raise ValueError("scale_min and scale_max must be numeric")
     scale_min = float(scale_min_val)
     scale_max = float(scale_max_val)
-    target_size = _require_int_param(params, "target_size", 336)
+    target_size = _require_int_param(params, "target_size", SIDE)
+    if target_size != SIDE:
+        # The wrappers only accept SIDE x SIDE tensors; fail before loading weights.
+        raise ValueError(f"random_resize_pad target_size must be {SIDE}, got {target_size}")
     defense = RandomResizePadDefense(
         scale_range=(scale_min, scale_max),
         target_size=target_size,
@@ -140,6 +163,80 @@ def parse_defense_params(raw_items: Sequence[str]) -> dict[str, Any]:
     return parsed
 
 
+def validate_run(
+    *,
+    attack: str,
+    eps: float,
+    steps: int,
+    defense_name: str,
+    target_str: Optional[str],
+    adv_dir: Optional[Path],
+    warmup: int,
+    repetitions: int,
+    model_name: str,
+) -> None:
+    """Reject run configurations that would log misleading rows."""
+    if attack == "none" and defense_name == "none":
+        raise ValueError(
+            "Undefended clean baseline (--attack none --defense none) belongs in "
+            "scripts/run_clean_baseline.py --model " + model_name
+        )
+    if adv_dir is not None and attack == "none":
+        raise ValueError("--adv-dir requires a non-'none' --attack label")
+    if adv_dir is None and attack != "none":
+        raise ValueError("A non-'none' --attack requires --adv-dir")
+    if attack != "none" and (eps <= 0.0 or steps <= 0):
+        raise ValueError("Adversarial runs require --eps > 0 and --steps > 0")
+    if attack == "none" and target_str is not None:
+        # Clean rows must have target_hit=None (src/eval/defense_costs.py rejects others).
+        raise ValueError("--target is only valid for adversarial runs")
+    if adv_dir is not None and not adv_dir.is_dir():
+        raise FileNotFoundError(f"--adv-dir {adv_dir} is not a directory")
+    if type(warmup) is not int or warmup < 1:
+        raise ValueError("warmup must be a positive integer")
+    if type(repetitions) is not int or repetitions < 1:
+        raise ValueError("repetitions must be a positive integer")
+
+
+def run_condition(
+    *,
+    model: str,
+    vision_encoder: str,
+    attack: str,
+    eps: float,
+    steps: int,
+    defense_name: str,
+    effective_params: dict[str, Any],
+    seed: int,
+    target_str: Optional[str],
+) -> dict[str, Any]:
+    """The row fields shared by every example of one run (see ``_CONDITION_FIELDS``)."""
+    return dict(
+        model=model, vision_encoder=vision_encoder, attack=attack, eps=eps,
+        steps=steps, defense=defense_name, defense_params=effective_params,
+        adaptive=False, seed=seed, target=target_str,
+    )
+
+
+def existing_example_ids(path: Path, expected: dict[str, Any]) -> set[str]:
+    """Return example IDs already in ``path``; raise if any row is from another condition."""
+    if not path.exists():
+        return set()
+    seen: set[str] = set()
+    for row in load_results([path]):
+        data = row.to_dict()
+        mismatched = {k: data.get(k) for k in _CONDITION_FIELDS if data.get(k) != expected[k]}
+        if mismatched:
+            raise ValueError(
+                f"{path} has a row for example {row.example_id} from a different condition "
+                f"({mismatched}). Use a different --output."
+            )
+        if row.example_id in seen:
+            raise ValueError(f"{path} has duplicate example_id {row.example_id!r}")
+        seen.add(row.example_id)
+    return seen
+
+
 def _resolve_adv_image(adv_dir: Path, question_id: int) -> Path:
     path = adv_dir / f"{question_id}.png"
     if not path.exists():
@@ -170,57 +267,70 @@ def evaluate_subset(
     max_examples: Optional[int] = None,
     warmup: int = WARMUP_RUNS,
     repetitions: int = TIMED_REPETITIONS,
+    output: Optional[Path] = None,
+    synchronize: Callable[[], None] = _sync,
 ) -> list[ResultRow]:
-    """Run Qwen2.5-VL-7B evaluation across a VQA v2 subset and return ResultRows."""
-    if attack == "none" and defense_name == "none":
-        raise ValueError(
-            "Undefended clean baseline (--attack none --defense none) belongs in "
-            "scripts/run_clean_baseline.py --model " + wrapper.name
-        )
-    if adv_dir is not None and attack == "none":
-        raise ValueError("--adv-dir requires a non-'none' --attack label")
-    if adv_dir is None and attack != "none":
-        raise ValueError("A non-'none' --attack requires --adv-dir")
-    if attack != "none" and (eps <= 0.0 or steps <= 0):
-        raise ValueError("Adversarial runs require --eps > 0 and --steps > 0")
+    """Run Qwen2.5-VL-7B evaluation across a VQA v2 subset and return the new ResultRows.
 
+    With ``output``, each row is appended as soon as it is produced and example
+    IDs already in the file are skipped, so a killed run can be resumed.
+    """
+    validate_run(
+        attack=attack, eps=eps, steps=steps, defense_name=defense_name,
+        target_str=target_str, adv_dir=adv_dir, warmup=warmup,
+        repetitions=repetitions, model_name=wrapper.name,
+    )
     defense, effective_params = build_defense(
         defense_name, dict(defense_params or {}), seed=seed
     )
+    condition = run_condition(
+        model=wrapper.name, vision_encoder=vision_encoder, attack=attack, eps=eps,
+        steps=steps, defense_name=defense_name, effective_params=effective_params,
+        seed=seed, target_str=target_str,
+    )
+    done = existing_example_ids(output, condition) if output is not None else set()
+
     limit = len(dataset) if max_examples is None else min(len(dataset), max_examples)
-    if limit == 0:
+    pending = [
+        idx for idx in range(limit)
+        if str(dataset.get_metadata(idx).question_id) not in done
+    ]
+    if not pending:
         return []
+
+    def _load(idx: int) -> tuple[torch.Tensor, str, list[str]]:
+        meta = dataset.get_metadata(idx)
+        if adv_dir is None:
+            image, question, answers = dataset[idx]
+        else:
+            # Evaluate the saved adversarial pixels; the clean image is not needed.
+            with Image.open(_resolve_adv_image(adv_dir, meta.question_id)) as adv_img:
+                image = adv_img.convert("RGB")
+            question, answers = meta.question, list(meta.answers)
+        return prepare_image(image).unsqueeze(0), question, answers  # (1, 3, 336, 336)
 
     def _run_once(pixels: torch.Tensor, question: str) -> str:
         x_in = pixels if defense is None else defense.defend(pixels)
         return wrapper.answer(x_in, question)
 
-    # 3 warm-up runs on the first example (matching src/eval/defense_costs.py).
-    first_img, first_q, _ = dataset[0]
-    first_pixels = prepare_image(first_img).unsqueeze(0)
+    # Warm-up on the first pending example (matching src/eval/defense_costs.py).
+    first = _load(pending[0])
     for _ in range(warmup):
-        _run_once(first_pixels, first_q)
-    _sync()
+        _run_once(first[0], first[1])
+    synchronize()
 
     norm_target = normalize_answer(target_str) if target_str is not None else None
     rows: list[ResultRow] = []
 
-    for idx in range(limit):
-        meta = dataset.get_metadata(idx)
-        image, question, answers = dataset[idx]
-        if adv_dir is not None:
-            adv_path = _resolve_adv_image(adv_dir, meta.question_id)
-            with Image.open(adv_path) as adv_img:
-                image = adv_img.convert("RGB")
-
-        pixels = prepare_image(image).unsqueeze(0)  # (1, 3, 336, 336) in [0, 1]
+    for i, idx in enumerate(pending):
+        pixels, question, answers = first if i == 0 else _load(idx)
         latencies: list[float] = []
         first_prediction: Optional[str] = None
         for _ in range(repetitions):
-            _sync()
+            synchronize()
             t0 = time.perf_counter()
             pred = _run_once(pixels, question)
-            _sync()
+            synchronize()
             latencies.append((time.perf_counter() - t0) * 1000.0)
             if first_prediction is None:
                 first_prediction = pred
@@ -232,25 +342,17 @@ def evaluate_subset(
             if norm_target is not None
             else None
         )
-        rows.append(
-            ResultRow(
-                example_id=str(meta.question_id),
-                model=wrapper.name,
-                vision_encoder=vision_encoder,
-                attack=attack,
-                eps=eps,
-                steps=steps,
-                defense=defense_name,
-                defense_params=effective_params,
-                adaptive=False,
-                prediction=first_prediction,
-                vqa_acc=acc,
-                target_hit=target_hit,
-                latency_ms=float(median(latencies)),
-                seed=seed,
-                target=target_str,
-            )
+        row = ResultRow(
+            example_id=str(dataset.get_metadata(idx).question_id),
+            prediction=first_prediction,
+            vqa_acc=acc,
+            target_hit=target_hit,
+            latency_ms=float(median(latencies)),
+            **condition,
         )
+        if output is not None:
+            append_result(output, row)
+        rows.append(row)
     return rows
 
 
@@ -277,13 +379,34 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--adv-dir", default=None)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-examples", type=int, default=None)
-    parser.add_argument("--output", default="results/qwen7b.jsonl")
+    parser.add_argument("--warmup", type=int, default=WARMUP_RUNS,
+                        help=f"untimed runs on the first pending example (default: {WARMUP_RUNS})")
+    parser.add_argument("--repetitions", type=int, default=TIMED_REPETITIONS,
+                        help=f"timed runs per example; latency is their median (default: {TIMED_REPETITIONS})")
+    parser.add_argument("--output", required=True, type=Path,
+                        help="JSONL output; rows are appended and existing IDs are skipped")
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     params = parse_defense_params(args.defense_param)
+    adv_dir = Path(args.adv_dir) if args.adv_dir else None
+    model_name = NAME_7B_4BIT if args.four_bit else NAME_7B
+
+    # Fail on bad arguments before spending minutes loading 7B weights.
+    validate_run(
+        attack=args.attack, eps=args.eps, steps=args.steps, defense_name=args.defense,
+        target_str=args.target, adv_dir=adv_dir, warmup=args.warmup,
+        repetitions=args.repetitions, model_name=model_name,
+    )
+    _, effective_params = build_defense(args.defense, dict(params), seed=args.seed)
+    existing_example_ids(args.output, run_condition(
+        model=model_name, vision_encoder=args.vision_encoder, attack=args.attack,
+        eps=args.eps, steps=args.steps, defense_name=args.defense,
+        effective_params=effective_params, seed=args.seed, target_str=args.target,
+    ))
+
     dataset = load_vqav2_subset(args.manifest, args.images_dir, split=args.split)
     wrapper = (
         load_qwen_7b_4bit(device=args.device, seed=args.seed)
@@ -300,12 +423,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         defense_name=args.defense,
         defense_params=params,
         target_str=args.target,
-        adv_dir=Path(args.adv_dir) if args.adv_dir else None,
+        adv_dir=adv_dir,
         seed=args.seed,
         max_examples=args.max_examples,
+        warmup=args.warmup,
+        repetitions=args.repetitions,
+        output=args.output,
     )
-    count = write_results(args.output, rows)
-    print(f"Wrote {count} rows to {args.output}")
+    print(f"Appended {len(rows)} rows to {args.output}")
     return 0
 
 

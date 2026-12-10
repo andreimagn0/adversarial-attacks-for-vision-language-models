@@ -5,9 +5,16 @@ example to a JSONL file. Load one model per process.
 
 Timing follows the #23 rules (PR #54 ``measure_clean_condition``): ``--warmup``
 untimed ``answer()`` calls on the first pending example, then for each example
-``synchronize()``, start timer, ``answer()``, ``synchronize()``, stop timer.
-Image loading and canonicalization happen before the timer; scoring and file
-I/O happen after it.
+``--repetitions`` (default 5) timed calls of ``synchronize()``, start timer,
+``answer()``, ``synchronize()``, stop timer. ``latency_ms`` is their median and
+the first measured prediction is scored. Image loading and canonicalization
+happen before the timer; scoring and file I/O happen after it. Use the same
+repetition count as any defended run the baseline is compared against.
+
+The committed ``results/baseline/clean_*.jsonl`` files predate ``--repetitions``
+and were timed with a single call per example (``--repetitions 1``). Their
+accuracy is unaffected; re-run them before pairing their latency with
+median-of-5 defended rows.
 
 Resumable: if the output file exists, example IDs already in it are skipped.
 The script refuses to append to a file holding rows from another model, seed,
@@ -124,6 +131,7 @@ def run_clean_baseline(
     synchronize: Callable[[], None],
     score: Callable[[str, Sequence[str]], float] = vqa_accuracy,
     warmup: int = 3,
+    repetitions: int = 5,
     clock: Callable[[], float] = time.perf_counter,
     skip_ids: Iterable[str] = (),
 ) -> list[dict[str, Any]]:
@@ -134,6 +142,8 @@ def run_clean_baseline(
     """
     if type(warmup) is not int or warmup < 1:
         raise ValueError("warmup must be a positive integer")
+    if type(repetitions) is not int or repetitions < 1:
+        raise ValueError("repetitions must be a positive integer")
     skip = set(skip_ids)
     pending = [ex for ex in examples if str(ex.question_id) not in skip]
     if not pending:
@@ -156,11 +166,17 @@ def run_clean_baseline(
         image = first_image if i == 0 else load_image(ex)
         # CUDA runs asynchronously: sync on both sides so the timer covers this
         # example's inference and nothing queued before it.
-        synchronize()
-        start = clock()
-        prediction = run(image, ex.question)
-        synchronize()
-        latency_ms = (clock() - start) * 1000
+        latencies = []
+        prediction = None
+        for _ in range(repetitions):
+            synchronize()
+            start = clock()
+            measured = run(image, ex.question)
+            synchronize()
+            latencies.append((clock() - start) * 1000)
+            if prediction is None:
+                prediction = measured
+        latency_ms = statistics.median(latencies)
         # Scoring and I/O are evaluation overhead, kept outside the timer.
         record = ResultRow(example_id=str(ex.question_id), model=model,
                            vision_encoder=vision_encoder, prediction=prediction,
@@ -229,6 +245,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
                     help="JSONL output (default: results/baseline/clean_<model>.jsonl)")
     ap.add_argument("--warmup", type=int, default=3,
                     help="untimed answer() calls on the first example (default: 3)")
+    ap.add_argument("--repetitions", type=int, default=5,
+                    help="timed answer() calls per example; latency_ms is their median (default: 5)")
     ap.add_argument("--manifest", default=DEFAULT_MANIFEST)
     ap.add_argument("--images-dir", default=DEFAULT_IMAGES_DIR)
     args = ap.parse_args(argv)
@@ -236,6 +254,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         ap.error("--n must be positive")
     if args.warmup < 1:
         ap.error("--warmup must be positive")
+    if args.repetitions < 1:
+        ap.error("--repetitions must be positive")
     if args.output is None:
         args.output = default_output(args.model)
     return args
@@ -285,6 +305,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             output=args.output,
             synchronize=torch.cuda.synchronize,
             warmup=args.warmup,
+            repetitions=args.repetitions,
             skip_ids=done,
         )
         print(f"wrote {len(new_rows)} rows")
