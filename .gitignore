@@ -43,3 +43,6 @@ hf_cache/
 !configs/.gitkeep
 !scripts/.gitkeep
 !notebooks/.gitkeep
+# White-box sweep rows, losses and plot (#18); adversarial PNGs stay local
+!results/whitebox_sweep/
+results/whitebox_sweep/images/
