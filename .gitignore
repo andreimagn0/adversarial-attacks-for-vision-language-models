@@ -44,6 +44,8 @@ hf_cache/
 !configs/.gitkeep
 !scripts/.gitkeep
 !notebooks/.gitkeep
+# Transfer-evaluation rows and summary are committed (#21)
+!results/transfer/
 # White-box sweep rows, losses and plot (#18); adversarial PNGs stay local
 !results/whitebox_sweep/
 results/whitebox_sweep/images/
