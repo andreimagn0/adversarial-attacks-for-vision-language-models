@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from .base import INSTRUCTION, MAX_NEW_TOKENS, SIDE, VLMWrapper, canonical_image, prepare_image
 from .llava import LlavaVL, load_llava
-from .qwen import QwenVL, load_qwen
+from .qwen import Qwen7B4BitVL, Qwen7BVL, QwenVL, load_qwen, load_qwen_7b, load_qwen_7b_4bit
 
 
 def resolve_model_revisions(name, *, revision=None, processor_revision=None):
@@ -29,7 +29,7 @@ def resolve_model_revisions(name, *, revision=None, processor_revision=None):
 
     if name not in _LOADERS:
         raise ValueError(f"unknown model {name!r}")
-    model_id = QwenVL.model_id if name == QwenVL.name else LlavaVL.model_id
+    model_id = {cls.name: cls.model_id for cls in (QwenVL, Qwen7BVL, Qwen7B4BitVL, LlavaVL)}[name]
 
     def resolve(ref):
         if ref and re.fullmatch(r"[0-9a-fA-F]{40}", ref):
@@ -51,6 +51,8 @@ def resolve_model_revisions(name, *, revision=None, processor_revision=None):
 
 _LOADERS = {
     QwenVL.name: load_qwen,
+    Qwen7BVL.name: load_qwen_7b,
+    Qwen7B4BitVL.name: load_qwen_7b_4bit,
     LlavaVL.name: load_llava,
 }
 MODEL_NAMES = tuple(_LOADERS)
@@ -77,6 +79,8 @@ __all__ = [
     "MODEL_NAMES",
     "SIDE",
     "LlavaVL",
+    "Qwen7B4BitVL",
+    "Qwen7BVL",
     "QwenVL",
     "VLMWrapper",
     "canonical_image",
@@ -84,5 +88,7 @@ __all__ = [
     "load_model",
     "resolve_model_revisions",
     "load_qwen",
+    "load_qwen_7b",
+    "load_qwen_7b_4bit",
     "prepare_image",
 ]

@@ -135,7 +135,10 @@ class PromptAndRegistryTests(unittest.TestCase):
         self.assertIn(INSTRUCTION, llava_prompt("q"))
 
     def test_registry_names(self):
-        self.assertEqual(MODEL_NAMES, ("qwen2.5-vl-3b", "llava-1.5-7b-4bit"))
+        self.assertEqual(
+            MODEL_NAMES,
+            ("qwen2.5-vl-3b", "qwen2.5-vl-7b", "qwen2.5-vl-7b-4bit", "llava-1.5-7b-4bit"),
+        )
         with self.assertRaises(ValueError):
             load_model("llava-1.5-7b")
 
