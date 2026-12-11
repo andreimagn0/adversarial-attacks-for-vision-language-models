@@ -189,6 +189,15 @@ class RunAttackTests(unittest.TestCase):
         losses = (self.out / "losses" / "pgd_eps8.ndjson").read_text().splitlines()
         self.assertEqual([len(json.loads(line)["losses"]) for line in losses], [20] * 3)
 
+    def test_refuses_an_attack_with_a_defense(self):
+        # Its rows would be logged as undefended and overwrite pgd_eps8.
+        from src.attacks import BPDAPGD
+        from src.defenses import JPEGDefense
+
+        with self.assertRaisesRegex(ValueError, "defense"):
+            self.run_all(self.vlm(), attack=BPDAPGD, defense=JPEGDefense(quality=75))
+        self.assertFalse((self.out / "pgd_eps8.jsonl").exists())
+
     def test_pgd_resume_reproduces_the_images(self):
         # A zero gradient leaves each PNG at its random start, so a start that
         # depended on the examples run before it would show up here.
@@ -218,6 +227,21 @@ class RunAttackTests(unittest.TestCase):
         self.assertEqual(script.attack_kwargs(args), {"steps": 50, "seed": 7})
         attack = script.ATTACKS["pgd"](None, EPS, **script.attack_kwargs(args))
         self.assertEqual((attack.steps, attack.seed, attack.name), (50, 7, "pgd"))
+
+    def test_eps_zero_reproduces_the_clean_answers(self):
+        for attack in (FGSM, BIM, PGD):
+            with self.subTest(attack=attack.name):
+                self.run_all(self.vlm(), eps=0.0, attack=attack)
+                rows = load_results([self.out / f"{attack.name}_eps0.jsonl"])
+                self.assertEqual([r.prediction for r in rows], ["Cat"] * 3)
+        self.assertEqual(self.labels, [])  # no gradient steps at eps 0
+
+    def test_parse_args_eps_range(self):
+        self.assertEqual(script.parse_args(["--eps", "8", "0", "2"]).eps, [0, 2, 8])
+        for value in ("-1", "256"):
+            with self.subTest(value=value):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    script.parse_args(["--eps", value])
 
     def test_parse_args_attack_flags(self):
         args = script.parse_args(["--attack", "bim"])

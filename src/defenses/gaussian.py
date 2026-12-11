@@ -25,6 +25,11 @@ class GaussianBlurDefense:
     detached image path, or surrogate backward pass is used.
     """
 
+    # Runner defense name (``defense`` field of result rows) and whether a
+    # gradient flows through defend(); detaching ones need BPDA (#27).
+    name = "gaussian_blur"
+    differentiable = True
+
     def __init__(self, sigma: float = 1.0) -> None:
         if isinstance(sigma, bool) or not isinstance(sigma, (int, float)):
             raise TypeError("sigma must be a Python int or float")

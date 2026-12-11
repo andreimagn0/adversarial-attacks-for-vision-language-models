@@ -74,7 +74,17 @@ def attack_condition(attack: Attack, seed: int) -> dict[str, Any]:
 
     Targeted runs get their own attack name: the aggregator does not group by
     mode, so sharing a name would mix the two.
+
+    Rows here are always logged as undefended and non-adaptive, so an attack
+    built with a ``defense`` is refused: its rows and PNGs would land in the
+    same files as the plain attack. Defended and adaptive runs go through the
+    #24 runner (``src.eval.runner``), which records the defense fields.
     """
+    if getattr(attack, "defense", None) is not None:
+        raise ValueError(
+            f"{type(attack).__name__} has a defense; run_attack logs defense='none', "
+            "adaptive=False. Use the #24 runner for defended or adaptive attacks."
+        )
     targeted = attack.mode == "targeted"
     return {
         **clean_condition(seed),
@@ -265,7 +275,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap.add_argument("--attack", default="fgsm", choices=sorted(ATTACKS))
     ap.add_argument("--mode", default="untargeted", choices=MODES)
     ap.add_argument("--eps", type=int, nargs="+", default=[2, 4, 8],
-                    help="L-inf budgets in 1/255 units (default: 2 4 8)")
+                    help="L-inf budgets in 1/255 units (default: 2 4 8); "
+                         "0 is a sanity check that should match the clean answers")
     ap.add_argument("--steps", type=int, default=None,
                     help="iterative attacks: steps for every eps (default: pgd 20; "
                          "bim floor(min(eps+4, 1.25 eps)), scaled up if --alpha is below 1)")
@@ -281,8 +292,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     ap.add_argument("--output-dir", type=Path, default=None,
                     help=f"default: results/attacks/<split>/{MODEL}")
     args = ap.parse_args(argv)
-    if any(not 1 <= e <= 255 for e in args.eps):
-        ap.error("--eps values must be whole numbers from 1 to 255")
+    if any(not 0 <= e <= 255 for e in args.eps):
+        ap.error("--eps values must be whole numbers from 0 to 255")
     if args.n is not None and args.n < 1:
         ap.error("--n must be positive")
     if args.warmup < 0:

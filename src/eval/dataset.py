@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import json
+import os
 from pathlib import Path
 import random
 from typing import Any, Iterable, Mapping, Optional, Sequence, Tuple, Union
 import urllib.request
+import uuid
 
 from PIL import Image
 
@@ -17,7 +19,7 @@ VQA_VAL_QUESTIONS_URL = (
 VQA_VAL_ANNOTATIONS_URL = (
     "https://s3.amazonaws.com/cvmlp/vqa/mscoco/vqa/v2_Annotations_Val_mscoco.zip"
 )
-COCO_VAL2014_BASE_URL = "http://images.cocodataset.org/val2014"
+COCO_VAL2014_BASE_URL = "https://s3.amazonaws.com/images.cocodataset.org/val2014"
 
 
 @dataclass(frozen=True)
@@ -177,7 +179,20 @@ def download_subset_images(
         url = coco_val2014_url(ex.image_id)
         with urllib.request.urlopen(url, timeout=timeout) as resp:
             data = resp.read()
-        dest.write_bytes(data)
+        # A per-call name lets processes share images_dir: each publishes only
+        # its own fully written file. "xb" keeps the default umask permissions.
+        temporary = dest.with_name(f"{dest.name}.{os.getpid()}.{uuid.uuid4().hex}.download")
+        try:
+            with temporary.open("xb") as handle:
+                handle.write(data)
+            # verify() skips JPEG scan data, so a truncated body would pass it.
+            # Decoding the pixels rejects partial downloads before publication.
+            with Image.open(temporary) as image:
+                image.load()
+            temporary.replace(dest)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
         downloaded += 1
     return downloaded, skipped
 

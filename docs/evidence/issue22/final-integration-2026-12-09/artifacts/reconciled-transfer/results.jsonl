@@ -1,0 +1,1 @@
+{"adaptive":false,"attack":"targeted_ensemble","defense":"none","defense_params":{},"eps":0.03137254901960784,"example_id":"453649002","latency_ms":212.70261297468096,"model":"qwen2.5-vl-3b","prediction":"2","seed":0,"steps":30,"target":"dog","target_hit":false,"vision_encoder":"qwen2.5-vl","vqa_acc":1.0}
