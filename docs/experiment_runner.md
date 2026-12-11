@@ -35,8 +35,9 @@ python scripts/run_experiment.py \
 ```
 
 The dated selection path above is the frozen #23 measurement artifact, not an
-unmeasured recommendation. Preparation also accepts its exported flat list of
-`defense`/`defense_params` settings. It filters a grouped selection manifest by
+unmeasured recommendation. Development preparation also accepts an exported flat list of
+`defense`/`defense_params` settings. Evaluation requires a grouped manifest
+with `selection_split: dev`; an absent or different label is rejected. It filters a grouped selection manifest by
 model and encoder, rejects duplicates, and includes an undefended comparator.
 Without `--selected-settings`, the run contains only the undefended condition.
 Select defense strengths on development data and freeze them before preparing
@@ -54,6 +55,43 @@ An existing prepared YAML or selected manifest cannot be silently overwritten
 with different content. Use a new config/artifact name for changed settings.
 The older `configs/runner.example.yaml` is a schema/planning example with an
 unimplemented factory name; prepare an executable config with the command above.
+
+## Reuse the existing white-box sweep PNGs
+
+For final white-box/adaptive grid execution, use #72's
+`scripts/run_whitebox_grid.py` once merged. This adapter is the portable,
+nonadaptive single-config integration and measured #24 smoke path; it does not
+replace #72 or claim adaptive coverage.
+
+To evaluate an existing `run_attack.py` condition without crafting again, point
+preparation at that condition's image directory:
+
+```bash
+python -m scripts.prepare_course_run \
+  --model qwen2.5-vl-3b --split eval --n 200 \
+  --attack pgd --eps 8 --steps 20 \
+  --attack-images-dir results/attacks/eval/qwen2.5-vl-3b/images/pgd_eps8 \
+  --attack-seed 0 --seed 42 \
+  --selected-settings configs/selected_defense_settings_2026-12-09.json \
+  --output configs/course-pgd8-import.yaml
+```
+
+Supply the actual attack, steps, alpha (if nondefault), source directory and
+source crafting seed for the sweep being imported. PNGs contain no algorithm
+metadata, so their bytes alone cannot establish these settings. The directory
+must contain `<question_id>.png` for every selected question. Preparation checks
+each image is 336×336 RGB PNG and inside epsilon of that question's canonical
+clean pixels, then freezes every path and file SHA256 in configuration provenance.
+Missing or invalid images fail preparation; there is no fallback to crafting.
+Imported source bytes and budgets are rechecked at execution and resume.
+
+`--attack-seed` records the original sweep's crafting seed (0 for the existing
+sweep). `--seed` controls this evaluation's per-example defense draws; it does
+not recraft imported PGD with a different random start. Imported images create
+no generation timing events. Their exact decoded pixels are copied to the
+runner cache and reused across all defenses. Keep the source PNGs available
+inside the checkout, including for complete resumes. Changed imports require a
+new prepared configuration and run directory.
 
 ## Checkpoints and provenance
 
@@ -119,13 +157,16 @@ condition. This one-call-per-row protocol is distinct from #23's median of five
 calls; compare clean/attacked runner rows under the same timing protocol.
 
 The course backend appends real generation events to
-`artifacts/issue24/<config-stem>/generation_timings.jsonl`. Every event records
+`artifacts/issue24/<config-stem>/generation_timings.ndjson`. Every event records
 its config hash, example, derived seed, clean-label prediction, label time,
 gradient-attack time, total generation time, gradient evaluation count, peak CUDA
 allocated memory and saved-pixel hash. Model loading and PNG writing are excluded
 from these event durations. A recrafted image can add another event; retain the
 log and inspect event identities before calculating a unique-example summary.
-Clean-only runs do not fabricate attack timing events.
+Clean-only and imported-PNG runs do not fabricate attack timing events.
+The `.ndjson` extension keeps these events out of recursive result aggregation.
+Historical committed smoke timing logs have also been renamed to `.ndjson`;
+the frozen `run.json` provenance retains the original historical log path.
 
 For a measured runtime plan, use the smoke run's actual generation seconds and
 inference latencies, report the sample count and include startup/warmup/I/O

@@ -77,7 +77,7 @@ class CourseBackendTests(unittest.TestCase):
             steps=0, alpha=None, seed=0, manifest=Path("data/subset.json"),
             images_dir=Path("data/images"), output=Path("configs/smoke.yaml"),
             artifact_dir=None, download_images=False, selected_settings=None,
-            revision=None, processor_revision=None)
+            revision=None, processor_revision=None, attack_images_dir=None, attack_seed=None)
         values.update(changes)
         return Namespace(**values)
 
@@ -230,11 +230,90 @@ class CourseBackendTests(unittest.TestCase):
 
     def test_frozen_selection_is_model_specific(self):
         path = self.root / "selected.json"
-        path.write_text(json.dumps({"groups": [
+        path.write_text(json.dumps({"selection_split": "dev", "groups": [
             {"model": "qwen2.5-vl-3b", "vision_encoder": "qwen2.5-vl", "defense": "jpeg", "settings": [{"quality": 90}]},
             {"model": "llava-1.5-7b-4bit", "vision_encoder": "clip-vit-l-336", "defense": "bit_depth", "settings": [{"bits": 5}]}]}))
         result = command.selected_defenses(path, "qwen2.5-vl-3b")
         self.assertEqual(result, [{"name": "none", "params": {}}, {"name": "jpeg", "params": {"quality": 90}}])
+
+    def test_grouped_settings_require_dev_label_and_eval_refuses_flat_lists(self):
+        path = self.root / "selected.json"
+        group = {"model": "qwen2.5-vl-3b", "vision_encoder": "qwen2.5-vl",
+                 "defense": "jpeg", "settings": [{"quality": 90}]}
+        for label in (None, "eval", "test"):
+            payload = {"groups": [group]}
+            if label is not None:
+                payload["selection_split"] = label
+            path.write_text(json.dumps(payload))
+            with self.assertRaisesRegex(ValueError, "selection_split"):
+                self.prepare(split="eval", selected_settings=Path("selected.json"))
+        path.write_text(json.dumps([{"defense": "jpeg", "defense_params": {"quality": 90}}]))
+        with self.assertRaisesRegex(ValueError, "development selection"):
+            self.prepare(split="eval", selected_settings=Path("selected.json"))
+        path.write_text(json.dumps({"selection_split": "dev", "groups": [group]}))
+        self.assertEqual(len(self.prepare(split="eval", selected_settings=Path("selected.json"))["defenses"]), 2)
+
+    def saved_attack(self, delta=8, mode="RGB", size=(336, 336)):
+        directory = self.root / "existing/pgd_eps8"
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "1.png"
+        color = (100 + delta,) * 3 if mode == "RGB" else 100 + delta
+        Image.new(mode, size, color).save(path)
+        return path
+
+    def test_imported_png_is_hashed_reused_exactly_and_resumes_without_crafting(self):
+        source = self.saved_attack()
+        settings = self.root / "selection.json"
+        settings.write_text(json.dumps([{"defense": "gaussian_blur", "defense_params": {"sigma": 0.5}}]))
+        config = self.prepare(attack="pgd", eps=8, steps=20, seed=42,
+            attack_images_dir=Path("existing/pgd_eps8"), attack_seed=0,
+            selected_settings=Path("selection.json"))
+        imported = json.loads(config["provenance"])["imported_attack"]
+        self.assertEqual(imported["source_seed"], 0)
+        self.assertEqual(imported["images"]["1"]["sha256"], backend_module.file_hash(source))
+        output = self.root / "run"
+        backend = CourseBackend(config, wrapper=FakeWrapper())
+        with patch("src.attacks.PGD", side_effect=AssertionError("must not recraft")):
+            self.assertEqual(run(config, backend, output, warmup=0), 2)
+            cached, = (output / "images").glob("*.png")
+            self.assertTrue(torch.equal(backend.load_png(cached), backend.load_png(source)))
+            self.assertEqual(backend.generation_events, [])
+            with patch("src.models.load_model") as load:
+                self.assertEqual(run(config, CourseBackend(config), output, warmup=0), 0)
+                load.assert_not_called()
+        # Source hashes are rechecked even on completed resumes.
+        self.saved_attack(delta=7)
+        with self.assertRaisesRegex(ValueError, "imported attack PNG bytes changed"):
+            run(config, CourseBackend(config), output, warmup=0)
+
+    def test_import_rejects_missing_over_budget_noncanonical_and_unspecified_seed(self):
+        options = dict(attack="pgd", eps=8, steps=20,
+                       attack_images_dir=Path("existing/pgd_eps8"), attack_seed=0)
+        with self.assertRaises(FileNotFoundError):
+            self.prepare(**options)
+        for delta, mode, size, message in [(9, "RGB", (336, 336), "budget"),
+                (8, "L", (336, 336), "RGB"), (8, "RGB", (335, 336), "336")]:
+            self.saved_attack(delta, mode, size)
+            with self.assertRaisesRegex(ValueError, message):
+                self.prepare(**options)
+        self.saved_attack()
+        with self.assertRaisesRegex(ValueError, "attack-seed"):
+            self.prepare(**{**options, "attack_seed": None})
+        with self.assertRaisesRegex(ValueError, "non-clean"):
+            self.prepare(attack_images_dir=options["attack_images_dir"], attack_seed=0)
+
+    def test_generation_log_does_not_pollute_prepared_folder_aggregation(self):
+        from scripts.aggregate import discover_jsonl_files
+        from src.eval import load_results
+        config = self.prepare(attack="pgd", eps=8, steps=2)
+        artifacts = self.root / "artifacts/issue24/smoke"
+        backend = CourseBackend(config, wrapper=FakeWrapper())
+        with patch("src.attacks.PGD", FakeAttack):
+            run(config, backend, artifacts / "run", warmup=0)
+        self.assertTrue((artifacts / "generation_timings.ndjson").exists())
+        files = discover_jsonl_files([artifacts])
+        self.assertEqual(files, [artifacts / "run/results.jsonl"])
+        self.assertEqual(len(load_results(files)), 1)
 
 
 if __name__ == "__main__":

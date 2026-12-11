@@ -102,6 +102,22 @@ def attack_spec(name, *, eps, steps, alpha=None):
             "params": {"mode": "untargeted", "alpha": alpha}}
 
 
+def validate_saved_png(path, clean, attack):
+    """Check imported and cached pixels against the same canonical source budget."""
+    with Image.open(path) as image:
+        if image.format != "PNG" or image.mode != "RGB" or image.size != (336, 336):
+            raise ValueError("expected a canonical 336x336 RGB PNG")
+    decoded = load_png(path).unsqueeze(0)
+    if decoded.shape != clean.shape or not torch.isfinite(decoded).all():
+        raise ValueError("saved PNG shape/range invalid")
+    delta = ((decoded * 255).round() - (clean * 255).round()).abs().max().item()
+    if delta > attack["eps"] * 255 + 1e-6:
+        raise ValueError("saved PNG exceeds the original pixel budget")
+    if attack["name"] == "none" and not torch.equal(decoded, clean):
+        raise ValueError("clean PNG does not match the canonical source image")
+    return decoded
+
+
 class CourseBackend:
     def __init__(self, config, *, wrapper=None):
         validate_config(config)
@@ -140,6 +156,12 @@ class CourseBackend:
         except (KeyError, TypeError, json.JSONDecodeError) as exc:
             raise ValueError("invalid course run provenance; use prepare_course_run") from exc
         self.config, self.provenance, self.revisions = config, provenance, revisions
+        self.imported = provenance.get("imported_attack")
+        if self.imported is not None:
+            if (base == "none" or type(self.imported.get("source_seed")) is not int
+                    or self.imported["source_seed"] < 0
+                    or set(self.imported["images"]) != set(provenance["question_ids"])):
+                raise ValueError("invalid imported attack provenance")
         self.wrapper = wrapper
         self.device = str(wrapper.device) if wrapper is not None else ("cuda:0" if torch.cuda.is_available() else "cpu")
         self.generation_events = []
@@ -160,6 +182,8 @@ class CourseBackend:
                 raise ValueError("source image bytes changed")
             with Image.open(path) as image:
                 clean = prepare_image(image).unsqueeze(0)
+            if self.imported is not None:
+                self._imported_image(str(example.question_id), clean)
             record = example.to_dict()
             examples.append({"example_id": str(example.question_id), "image": clean,
                 "question": example.question, "answers": example.answers,
@@ -172,6 +196,13 @@ class CourseBackend:
             self.wrapper = load_model(self.config["model"], device=self.device, seed=self.config["seed"],
                 revision=self.revisions["revision"], processor_revision=self.revisions["processor_revision"])
             self.device = str(self.wrapper.device)
+
+    def _imported_image(self, example_id, clean):
+        source = self.imported["images"][example_id]
+        path = local_path(source["path"])
+        if file_hash(path) != source["sha256"]:
+            raise ValueError("imported attack PNG bytes changed; prepare a fresh config")
+        return validate_saved_png(path, clean, self.config["attack"])
 
     def _device_sync(self):
         if self.device.startswith("cuda"):
@@ -188,6 +219,8 @@ class CourseBackend:
             raise ValueError("nonadaptive generation must not receive a defense")
         if attack["name"] == "none":
             return example["image"].clone()
+        if self.imported is not None:
+            return self._imported_image(example["example_id"], example["image"])
         self._ensure_wrapper()
         from src.attacks import FGSM, BIM, PGD
         base = attack["name"].split("_alpha", 1)[0]
@@ -246,18 +279,7 @@ class CourseBackend:
         return load_png(path).unsqueeze(0)
 
     def validate_png(self, path, example, attack):
-        with Image.open(path) as image:
-            if image.format != "PNG" or image.mode != "RGB" or image.size != (336, 336):
-                raise ValueError("expected a canonical 336x336 RGB PNG")
-        decoded = self.load_png(path)
-        clean = example["image"]
-        if decoded.shape != clean.shape or not torch.isfinite(decoded).all():
-            raise ValueError("saved PNG shape/range invalid")
-        delta = ((decoded * 255).round() - (clean * 255).round()).abs().max().item()
-        if delta > attack["eps"] * 255 + 1e-6:
-            raise ValueError("saved PNG exceeds the original pixel budget")
-        if attack["name"] == "none" and not torch.equal(decoded, clean):
-            raise ValueError("clean PNG does not match the canonical source image")
+        validate_saved_png(path, example["image"], attack)
 
     def predict(self, image, example, defense, seed):
         self._ensure_wrapper()

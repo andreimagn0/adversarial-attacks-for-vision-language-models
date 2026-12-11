@@ -5,24 +5,30 @@ import argparse
 import json
 from pathlib import Path
 import sys
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from src.eval.course_backend import (ENCODERS, ROOT, attack_spec, file_hash,
-                                     make_defense, portable_path, source_hashes)
+                                     make_defense, portable_path, source_hashes, validate_saved_png)
+from src.models.base import prepare_image
 from src.eval.dataset import download_subset_images, load_subset_manifest
 from src.eval.runner import _atomic_json, canonical, validate_config
 from src.models import resolve_model_revisions
 
 
-def selected_defenses(path, model):
+def selected_defenses(path, model, split="dev"):
     """Read #23's frozen selection manifest or its exported flat settings list."""
     if path is None:
         return [{"name": "none", "params": {}}]
     data = json.loads(Path(path).read_text())
     if isinstance(data, list):
+        if split == "eval":
+            raise ValueError("eval requires grouped settings frozen from development selection")
         settings = data
     else:
+        if not isinstance(data, dict) or data.get("selection_split") != "dev":
+            raise ValueError("frozen settings require selection_split == 'dev'")
         settings = [{"defense": group["defense"], "defense_params": params}
                     for group in data["groups"]
                     if group["model"] == model and group["vision_encoder"] == ENCODERS[model]
@@ -70,7 +76,24 @@ def prepare(args):
             raise FileNotFoundError(f"missing {path}; rerun preparation with --download-images")
         image_hashes[str(e.question_id)] = file_hash(path)
     selection_path = None if args.selected_settings is None else ROOT / args.selected_settings
-    defenses = selected_defenses(selection_path, args.model)
+    defenses = selected_defenses(selection_path, args.model, args.split)
+    imported = None
+    if args.attack_images_dir is not None:
+        if args.attack == "none":
+            raise ValueError("saved attack images require a non-clean attack")
+        if type(args.attack_seed) is not int or args.attack_seed < 0:
+            raise ValueError("--attack-seed must identify the saved attack's nonnegative source seed")
+        directory = ROOT / args.attack_images_dir
+        imported = {"source_seed": args.attack_seed, "images": {}}
+        for example in selected:
+            path = directory / f"{example.question_id}.png"
+            with Image.open(images_dir / example.image_filename) as image:
+                clean = prepare_image(image).unsqueeze(0)
+            validate_saved_png(path, clean, attack)
+            imported["images"][str(example.question_id)] = {
+                "path": portable_path(path), "sha256": file_hash(path)}
+    elif args.attack_seed is not None:
+        raise ValueError("--attack-seed requires --attack-images-dir")
     checkpoint = resolve_model_revisions(args.model, revision=args.revision,
                                          processor_revision=args.processor_revision)
     subset = {"dataset": "vqav2", "source_split": "val2014", "split": args.split,
@@ -83,10 +106,12 @@ def prepare(args):
     provenance = {"checkpoint": checkpoint, "source_sha256": source_hashes(),
         "images_dir": image_rel, "subset_sha256": __import__("hashlib").sha256(subset_bytes).hexdigest(),
         "image_sha256": image_hashes, "question_ids": [str(e.question_id) for e in selected],
-        "generation_log": artifact_rel + "/generation_timings.jsonl",
+        "generation_log": artifact_rel + "/generation_timings.ndjson",
+        "imported_attack": imported,
         "selection": None if selection_path is None else {
             "path": portable_path(selection_path), "sha256": file_hash(selection_path)},
-        "rng_policy": "runner SHA256(run seed, example ID); fresh seeded transform per predict",
+        "rng_policy": ("imported PNGs retain source_seed; " if imported else "") +
+                      "runner SHA256(run seed, example ID); fresh seeded transform per predict",
         "scope": "nonadaptive; BPDA/EOT not implemented by this adapter"}
     config = {"model": args.model, "vision_encoder": ENCODERS[args.model],
         "backend": "src.eval.course_backend:create", "provenance": canonical(provenance),
@@ -120,6 +145,10 @@ def main(argv=None):
     parser.add_argument("--manifest", type=Path, default=Path("data/subset_vqav2.json"))
     parser.add_argument("--images-dir", type=Path, default=Path("data/images/val2014"))
     parser.add_argument("--selected-settings", type=Path, help="frozen #23 selection JSON")
+    parser.add_argument("--attack-images-dir", type=Path,
+                        help="reuse run_attack.py condition directory containing <question_id>.png")
+    parser.add_argument("--attack-seed", type=int,
+                        help="source crafting seed, required with --attack-images-dir; distinct from defense --seed")
     parser.add_argument("--revision")
     parser.add_argument("--processor-revision")
     parser.add_argument("--output", type=Path, required=True, help="checkout-relative YAML path")
