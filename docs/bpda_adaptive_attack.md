@@ -50,10 +50,9 @@ has a defense. Defended and adaptive runs go through the #24 runner
 (`src.eval.runner`), which crafts a separate image per defense for adaptive
 attacks and applies the defense before the model answers.
 
-`main` ships no backend adapter for that runner yet. The white-box grid backend
-in PR #72 (#29, not merged) builds `BPDAPGD` for the `jpeg` and `bit_depth`
-conditions; until it lands, this branch has no end-to-end command that
-produces the results below.
+The white-box grid (#29) runs it end to end: `scripts/run_whitebox_grid.py`
+(backend `src/eval/whitebox_backend.py`) builds `BPDAPGD` for the `jpeg` and
+`bit_depth` conditions in its `pgd_eps8_adaptive_bpda` config.
 
 ## Results
 Pending: ASR for standard PGD + defense vs BPDA-PGD + defense at 8/255, for

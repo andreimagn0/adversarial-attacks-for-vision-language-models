@@ -1,0 +1,74 @@
+# White-box attack x preprocessing defense grid for Issue #29 (Qwen2.5-VL-3B bf16).
+# Expanded and executed by scripts/run_whitebox_grid.py through src.eval.runner.run
+# (not loadable by scripts/run_experiment.py, which takes one runner config).
+
+model: qwen2.5-vl-3b
+vision_encoder: qwen2.5-vl
+backend: src.eval.whitebox_backend:create
+provenance: qwen2.5-vl-3b-bf16-whitebox-grid-v1  # label; the script adds model commits + source hashes
+# Model and processor revisions (branch, tag or commit). Pinned to the commit #22
+# and #23 used, so results are comparable and a moving hub main cannot stop a
+# multi-day run from resuming. processor_revision defaults to model_revision.
+# Unknown top-level keys are rejected.
+model_revision: 66285546d2b821cf421d4f5eb2576359d3770cd3
+# processor_revision: <40-hex commit>
+subset: data/subset_vqav2.json
+seed: 42
+
+# Defenses swept across clean, non-adaptive, and adaptive conditions:
+defenses:
+  - name: none
+    params: {}
+  - name: jpeg
+    params: {quality: 50}
+  - name: jpeg
+    params: {quality: 75}
+  - name: jpeg
+    params: {quality: 90}
+  - name: gaussian_blur
+    params: {sigma: 0.5}
+  - name: gaussian_blur
+    params: {sigma: 1.0}
+  - name: gaussian_blur
+    params: {sigma: 1.5}
+  - name: bit_depth
+    params: {bits: 3}
+  - name: bit_depth
+    params: {bits: 4}
+  - name: bit_depth
+    params: {bits: 5}
+  - name: random_resize_pad
+    params: {scale_min: 0.9, scale_max: 1.1, target_size: 336}
+
+# Standard (non-adaptive) attacks over {2, 4, 8}/255:
+standard_attacks:
+  - name: fgsm
+    steps: 1
+    eps_list:
+      - 0.00784313725490196  # 2/255
+      - 0.01568627450980392  # 4/255
+      - 0.03137254901960784  # 8/255
+    params: {target: null}
+  - name: bim
+    steps: [2, 5, 10]  # Kurakin schedule per eps, as decided in #16 (bim.kurakin_steps)
+    eps_list:
+      - 0.00784313725490196
+      - 0.01568627450980392
+      - 0.03137254901960784
+    params: {target: null}
+  - name: pgd
+    steps: 10
+    eps_list:
+      - 0.00784313725490196
+      - 0.01568627450980392
+      - 0.03137254901960784
+    params: {target: null}
+
+# Adaptive attacks at eps=8/255 only, one runner config (and run directory) per
+# family: BPDA (#27) for jpeg/bit_depth, the real gradient for gaussian_blur, EOT
+# (#28) for random_resize_pad.
+adaptive_attack:
+  name: pgd
+  eps: 0.03137254901960784  # 8/255
+  steps: 10
+  params: {target: null}

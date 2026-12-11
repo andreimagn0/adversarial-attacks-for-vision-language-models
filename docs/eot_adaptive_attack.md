@@ -66,10 +66,10 @@ means PGD through the blur's real gradient. In
 the draws per step, and `defense` the defense description, whose
 `params["seed"]` for a random defense is the `eot_seed` that drove the draws.
 
-`main` ships no backend adapter for the #24 runner yet. The white-box grid
-backend in PR #72 (#29, not merged) builds `EOTPGD` (k = 5) for the
-`random_resize_pad` condition and `PGD(defense=blur)` for `gaussian_blur`; until it
-lands, there is no end-to-end command that produces the results below.
+The white-box grid (#29) runs it end to end: `scripts/run_whitebox_grid.py`
+(backend `src/eval/whitebox_backend.py`) builds `EOTPGD` (k = 5) for the
+`random_resize_pad` condition (`pgd_eps8_adaptive_eot`) and `PGD(defense=blur)`
+for `gaussian_blur` (`pgd_eps8_adaptive_gradient`).
 
 ## Results
 Pending: ASR for standard PGD + defense vs EOT-PGD + defense at 8/255, for
