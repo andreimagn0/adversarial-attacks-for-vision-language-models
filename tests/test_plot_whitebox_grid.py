@@ -153,6 +153,23 @@ class GridTests(unittest.TestCase):
         # A condition that was not run is a gap, never a zero.
         self.assertTrue(math.isnan(matrix[1][0]))
 
+    def test_clean_vs_robust_returns_defense_sweep(self):
+        loaded = self.load(
+            _row("none", 0, accuracy=0.78),
+            _row("none", 0, **JPEG50, accuracy=0.70),
+            _row("pgd", 8, asr=0.76, accuracy=0.20),
+            _row("pgd", 8, **JPEG50, asr=0.28, accuracy=0.61),
+            _row("pgd", 8, **JPEG50, asr=0.64, accuracy=0.31, adaptive=True),
+        )
+        points, undef_clean, undef_pgd = loaded.clean_vs_robust()
+        self.assertAlmostEqual(undef_clean, 0.78)
+        self.assertAlmostEqual(undef_pgd, 0.20)
+        self.assertEqual(len(points), 1)
+        self.assertEqual(points[0].label, "JPEG q=50")
+        self.assertAlmostEqual(points[0].clean_acc, 0.70)
+        self.assertAlmostEqual(points[0].standard_acc, 0.61)
+        self.assertAlmostEqual(points[0].adaptive_acc, 0.31)
+
     def test_nothing_to_show_in_the_heatmap_is_refused(self):
         with self.assertRaisesRegex(ValueError, "nothing to plot"):
             self.load(_row("none", 0)).heatmap()
@@ -162,16 +179,19 @@ class MainTests(unittest.TestCase):
     def test_writes_both_figures(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
-            rows = [_row("none", 0)]
+            rows = [_row("none", 0, accuracy=0.78), _row("none", 0, **JPEG50, accuracy=0.70)]
             for attack in ("fgsm", "bim", "pgd"):
                 for eps in (2, 4, 8):
-                    rows += [_row(attack, eps, asr=0.1 * eps), _row(attack, eps, **JPEG50, asr=0.05 * eps)]
-            rows.append(_row("pgd", 8, **JPEG50, asr=0.7, adaptive=True))
+                    rows += [
+                        _row(attack, eps, asr=0.1 * eps, accuracy=0.7 - 0.05 * eps),
+                        _row(attack, eps, **JPEG50, asr=0.05 * eps, accuracy=0.7 - 0.02 * eps),
+                    ]
+            rows.append(_row("pgd", 8, **JPEG50, asr=0.7, accuracy=0.3, adaptive=True))
             write_summary_csv(rows, tmp / "summary.csv")
             out = tmp / "figs"
             with contextlib.redirect_stdout(io.StringIO()) as printed:
                 self.assertEqual(grid.main([str(tmp / "summary.csv"), "-o", str(out)]), 0)
-            for name in ("adaptive_vs_standard", "asr_heatmap"):
+            for name in ("adaptive_vs_standard", "asr_heatmap", "clean_vs_robust"):
                 for suffix in (".png", ".pdf"):
                     self.assertGreater((out / (name + suffix)).stat().st_size, 1000)
             self.assertIn("JPEG q=50", printed.getvalue())

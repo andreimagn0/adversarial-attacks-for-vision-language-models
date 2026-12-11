@@ -97,6 +97,7 @@ class Record:
     defense: str
     params: tuple[tuple[str, Any], ...]
     adaptive: bool
+    accuracy: float
     point: Optional[Point]
 
     @property
@@ -113,6 +114,15 @@ class Pair:
     label: str
     standard: Point
     adaptive: Point
+
+
+@dataclass(frozen=True)
+class TradeoffPoint:
+    label: str
+    defense: str
+    clean_acc: float
+    standard_acc: float
+    adaptive_acc: Optional[float]
 
 
 class Grid:
@@ -156,6 +166,45 @@ class Grid:
         matrix = [[values.get((label, a, e), math.nan) for a, e in columns] for _, label in defenses]
         return [label for _, label in defenses], columns, matrix
 
+    def clean_vs_robust(self) -> tuple[list[TradeoffPoint], float, float]:
+        """Clean accuracy vs. robust accuracy under PGD eps=8/255 per defense setting."""
+        clean = {(r.defense, r.params): r.accuracy for r in self.records if r.attack == "none"}
+        if ("none", ()) not in clean:
+            raise ValueError("missing undefended clean row for clean_vs_robust")
+        std_pgd = {
+            (r.defense, r.params): r.accuracy
+            for r in self.records
+            if r.attack == "pgd" and r.eps == ADAPTIVE_EPS and not r.adaptive
+        }
+        if ("none", ()) not in std_pgd:
+            raise ValueError(f"missing undefended pgd row at eps {ADAPTIVE_EPS}/255")
+        adp_pgd = {
+            (r.defense, r.params): r.accuracy
+            for r in self.records
+            if r.attack == "pgd" and r.eps == ADAPTIVE_EPS and r.adaptive
+        }
+        defended = sorted(
+            [r for r in self.records if r.attack == "none" and r.defense != "none"],
+            key=lambda r: r.order,
+        )
+        points: list[TradeoffPoint] = []
+        for r in defended:
+            key = (r.defense, r.params)
+            if key not in std_pgd:
+                raise ValueError(f"no non-adaptive pgd row for {r.label} in clean_vs_robust")
+            points.append(
+                TradeoffPoint(
+                    label=r.label,
+                    defense=r.defense,
+                    clean_acc=clean[key],
+                    standard_acc=std_pgd[key],
+                    adaptive_acc=adp_pgd.get(key),
+                )
+            )
+        if not points:
+            raise ValueError("no defended settings to plot in clean_vs_robust")
+        return points, clean[("none", ())], std_pgd[("none", ())]
+
 
 def load_grid(summary: Path) -> Grid:
     """Parse the summary, refusing mixed models, mismatched runs and repeated conditions."""
@@ -179,7 +228,7 @@ def load_grid(summary: Path) -> Grid:
                 point = Point(float(row["untargeted_asr"]), int(float(row["untargeted_asr_num"])),
                               int(float(row["untargeted_asr_denom"])))
             records.append(Record(row["attack"], eps, int(row["steps"]), row["defense"], params,
-                                  adaptive, point))
+                                  adaptive, float(row["accuracy"]), point))
     if not records:
         raise ValueError(f"{summary}: no rows")
     if len(models) > 1:
@@ -245,6 +294,70 @@ def plot_heatmap(rows: list[str], columns: list[tuple[str, int]], matrix: list[l
     _save(fig, outputs)
 
 
+def plot_clean_vs_robust(
+    points: list[TradeoffPoint],
+    undefended_clean: float,
+    undefended_pgd: float,
+    outputs: list[Path],
+) -> None:
+    """Plot clean accuracy vs. robust accuracy (PGD 8/255) across defense strengths."""
+    fig, ax = plt.subplots(figsize=(6.8, 4.4), dpi=200)
+    family_colors = {
+        "jpeg": "#2a78d6",
+        "gaussian_blur": "#2ca02c",
+        "bit_depth": "#9467bd",
+        "random_resize_pad": "#d95f02",
+    }
+    family_labels = {
+        "jpeg": "JPEG (q=90→50)",
+        "gaussian_blur": "Blur (σ=0.5→1.5)",
+        "bit_depth": "Bit depth (5→3)",
+        "random_resize_pad": "Resize/pad",
+    }
+    for family in ("jpeg", "gaussian_blur", "bit_depth", "random_resize_pad"):
+        group = [p for p in points if p.defense == family]
+        if not group:
+            continue
+        color = family_colors[family]
+        xs = [p.clean_acc for p in group]
+        ys_std = [p.standard_acc for p in group]
+        ax.plot(xs, ys_std, "-", color=color, linewidth=1.3, alpha=0.75, zorder=2)
+        ax.scatter(
+            xs, ys_std, s=55, facecolors="white", edgecolors=color, linewidths=1.6,
+            label=f"{family_labels[family]} (standard)", zorder=3,
+        )
+        adp_group = [p for p in group if p.adaptive_acc is not None]
+        if adp_group:
+            ax.plot(
+                [p.clean_acc for p in adp_group],
+                [p.adaptive_acc for p in adp_group],
+                ":", color=color, linewidth=1.3, alpha=0.85, zorder=2,
+            )
+            ax.scatter(
+                [p.clean_acc for p in adp_group],
+                [p.adaptive_acc for p in adp_group],
+                s=55, marker="^", facecolors=color, edgecolors=color,
+                label=f"{family_labels[family]} (adaptive)", zorder=4,
+            )
+        for p in group:
+            ax.annotate(
+                p.label, (p.clean_acc, p.standard_acc),
+                textcoords="offset points", xytext=(4, 4), fontsize=6.5, color="#333333",
+            )
+
+    ax.axvline(undefended_clean, color="#0b0b0b", linestyle="--", linewidth=1.0,
+               label=f"Undefended clean ({undefended_clean:.2f})", zorder=0)
+    ax.axhline(undefended_pgd, color="#666666", linestyle="-.", linewidth=1.0,
+               label=f"Undefended PGD ({undefended_pgd:.2f})", zorder=0)
+    ax.set_xlabel("Clean VQA accuracy (with defense)")
+    ax.set_ylabel("Robust VQA accuracy (PGD eps=8/255)")
+    ax.grid(True, color="#e5e4e0", linewidth=0.7)
+    ax.legend(frameon=False, fontsize=7, loc="upper left", bbox_to_anchor=(1.02, 1.0))
+    _style(ax)
+    fig.tight_layout()
+    _save(fig, outputs)
+
+
 def _save(fig, outputs: list[Path]) -> None:
     for path in outputs:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -263,14 +376,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     loaded = load_grid(args.summary)
     pairs, undefended = loaded.adaptive_pairs(), loaded.undefended_pgd()
     rows, columns, matrix = loaded.heatmap()
+    tradeoff_points, undef_clean, undef_pgd_acc = loaded.clean_vs_robust()
     plot_adaptive(pairs, undefended, [out / ("adaptive_vs_standard" + s) for s in FORMATS])
     plot_heatmap(rows, columns, matrix, [out / ("asr_heatmap" + s) for s in FORMATS])
+    plot_clean_vs_robust(
+        tradeoff_points, undef_clean, undef_pgd_acc,
+        [out / ("clean_vs_robust" + s) for s in FORMATS],
+    )
 
     print(f"{MODEL_NAMES.get(loaded.model, loaded.model)}; PGD at {ADAPTIVE_EPS}/255, "
           f"no defense: {undefended.asr:.3f}")
     for pair in pairs:
         print(f"{pair.label:<22} defense-unaware {pair.standard.asr:.3f}  adaptive {pair.adaptive.asr:.3f}")
-    print(f"Wrote {out}/adaptive_vs_standard and asr_heatmap ({', '.join(FORMATS)})")
+    print(f"Wrote {out}/adaptive_vs_standard, asr_heatmap, and clean_vs_robust ({', '.join(FORMATS)})")
     return 0
 
 
