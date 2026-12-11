@@ -52,3 +52,7 @@ results/whitebox_sweep/images/
 # Issue #22 evidence keeps hashes and logs; PNGs stay local
 docs/evidence/**/*.png
 docs/evidence/**/.lock
+# full whitebox attack/defense grid results
+!results/whitebox/
+# keep images local
+results/whitebox/*/images
