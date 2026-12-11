@@ -293,6 +293,11 @@ class WhiteboxBackend:
         loaded = load_png(path).unsqueeze(0)
         x_clean = self._clean_tensor(example)
         eps = float(attack_cfg["eps"])
+        if loaded.shape != x_clean.shape:
+            raise ValueError(
+                f"Adversarial PNG {path} has shape {tuple(loaded.shape)}; "
+                f"expected {tuple(x_clean.shape)}"
+            )
         linf = check_linf(loaded, x_clean, eps)
         if linf > eps * 255.0 + LINF_TOLERANCE:
             raise ValueError(
