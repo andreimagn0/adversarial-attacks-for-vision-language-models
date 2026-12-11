@@ -1,0 +1,22 @@
+[
+ {
+  "model": "llava-1.5-7b-4bit",
+  "attack": "embed_spectral@clip-vit-large-patch14-336",
+  "eps": 0.03137254901960784,
+  "steps": 10,
+  "seed": 0,
+  "copies": [
+   20
+  ]
+ },
+ {
+  "model": "qwen2.5-vl-3b",
+  "attack": "embed_spectral@clip-vit-large-patch14-336",
+  "eps": 0.03137254901960784,
+  "steps": 10,
+  "seed": 0,
+  "copies": [
+   20
+  ]
+ }
+]
