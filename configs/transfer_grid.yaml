@@ -53,13 +53,16 @@ standard_attacks:
       - 0.03137254901960784  # 8/255
     params: {target: null}
   - name: targeted_ensemble
-    vision_encoder: surrogate_ensemble
+    vision_encoder: surrogate_ensemble  # #22 ensemble: CLIP-B/16 + open_clip ViT-L/14
     steps: 50
     eps_list:
       - 0.03137254901960784  # 8/255
-    params: {target: "banana"}
+    # Image target (the surrogates have no text encoder): the #22 dev example
+    # 141538003, annotated "dog". No subset image is annotated "banana".
+    params: {target: "dog", target_question_id: 141538003}
 
-# Adaptive transfer variants (defense inside surrogate loop via BPDA #27 / EOT #28):
+# Adaptive transfer variants: the defense runs inside every surrogate pass
+# (BPDA #27 for JPEG/bit depth, real gradient for blur, EOT #28 for random resize/pad):
 adaptive_attacks:
   - name: clip_spectral
     vision_encoder: openai/clip-vit-large-patch14-336
@@ -70,4 +73,5 @@ adaptive_attacks:
     vision_encoder: surrogate_ensemble
     eps: 0.03137254901960784
     steps: 50
-    params: {target: "banana"}
+    # eot_samples: random_resize_pad draws averaged per surrogate and step (#28).
+    params: {target: "dog", target_question_id: 141538003, eot_samples: 5}
