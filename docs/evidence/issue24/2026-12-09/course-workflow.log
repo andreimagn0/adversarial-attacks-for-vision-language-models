@@ -1,0 +1,9 @@
+nohup: ignoring input
+START 2026-12-10T05:56:25Z
+Prepared configs/course-pgd8-smoke.yaml: 2 examples x 8 defense conditions
+Run: python scripts/run_experiment.py --config configs/course-pgd8-smoke.yaml --output-dir artifacts/issue24/course-pgd8-smoke/run
+Generation timings: artifacts/issue24/course-pgd8-smoke/generation_timings.jsonl
+Prepared configs/course-llava-clean-smoke.yaml: 2 examples x 8 defense conditions
+Run: python scripts/run_experiment.py --config configs/course-llava-clean-smoke.yaml --output-dir artifacts/issue24/course-llava-clean-smoke/run
+Generation timings: artifacts/issue24/course-llava-clean-smoke/generation_timings.jsonl
+COMPLETE 2026-12-10T06:00:07Z
