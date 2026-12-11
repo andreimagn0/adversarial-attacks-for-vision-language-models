@@ -330,6 +330,6 @@ class WhiteboxBackend:
         return acc, target_hit
 
 
-def create(config: dict[str, Any]) -> WhiteboxBackend:
+def create(config: dict[str, Any], *, split: str = "eval") -> WhiteboxBackend:
     """Factory entry point referenced by ``backend: src.eval.whitebox_backend:create``."""
-    return WhiteboxBackend(config)
+    return WhiteboxBackend(config, split=split)

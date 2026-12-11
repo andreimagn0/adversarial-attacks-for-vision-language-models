@@ -223,16 +223,37 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/whitebox_grid.yaml")
     parser.add_argument("--output-dir", default="results/whitebox")
+    parser.add_argument("--split", choices=("eval", "dev"), default="eval")
+    parser.add_argument(
+        "--only",
+        nargs="+",
+        default=None,
+        help="Optional subset of expanded run names to execute (skips full-grid summary).",
+    )
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)
+
+
+def _filter_configs(
+    configs: list[tuple[str, dict[str, Any]]],
+    only: Optional[Sequence[str]],
+) -> list[tuple[str, dict[str, Any]]]:
+    if not only:
+        return configs
+    by_name = {name: cfg for name, cfg in configs}
+    unknown = [name for name in only if name not in by_name]
+    if unknown:
+        raise ValueError(f"unknown --only run name(s): {unknown}; expected subset of {list(by_name)}")
+    selected = set(only)
+    return [(name, cfg) for name, cfg in configs if name in selected]
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parse_args(argv)
     grid = yaml.safe_load(Path(args.config).read_text(encoding="utf-8"))
     if args.dry_run:
-        configs = expand_grid_configs(grid)
+        configs = _filter_configs(expand_grid_configs(grid), args.only)
         for run_name, cfg in configs:
             print(
                 f"{run_name}: attack={cfg['attack']['name']} eps={cfg['attack']['eps']} "
@@ -241,15 +262,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
         per_example = expected_rows(configs, 1)
         try:
-            n = len(load_subset_manifest(grid["subset"], split="eval"))
+            n = len(load_subset_manifest(grid["subset"], split=args.split))
             print(f"Expected rows: {per_example} per example x {n} examples = {per_example * n}")
         except (OSError, ValueError):
             print(f"Expected rows: {per_example} per example (subset manifest not readable)")
         return 0
 
-    configs = expand_grid_configs(grid, provenance=pinned_provenance(grid))
+    all_configs = expand_grid_configs(grid, provenance=pinned_provenance(grid))
+    configs = _filter_configs(all_configs, args.only)
     out_root = Path(args.output_dir)
-    backend = create_backend(configs[0][1])
+    backend = create_backend(configs[0][1], split=args.split)
     failed = []
     for run_name, cfg in configs:
         run_dir = out_root / run_name
@@ -264,6 +286,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"Failed: {', '.join(failed)}. Fix and rerun the same command to resume; "
               "summary.csv not written.", file=sys.stderr)
         return 1
+
+    if args.only:
+        print("Partial --only run complete; skipping full-grid summary.csv.")
+        return 0
 
     example_ids = {e["example_id"] for e in backend.examples(configs[0][1])}
     rows = collect_rows(configs, out_root, example_ids)

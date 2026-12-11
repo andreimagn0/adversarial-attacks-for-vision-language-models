@@ -521,6 +521,7 @@ class RunGridMainTests(unittest.TestCase):
             self.assertFalse((Path(tmpdir) / "summary.csv").exists())
 
     def test_provenance_pins_commits_and_source_hashes(self):
+        import importlib.util
         from unittest import mock
 
         import scripts.run_whitebox_grid as script
@@ -528,11 +529,20 @@ class RunGridMainTests(unittest.TestCase):
 
         commit = "a" * 40
         grid = {"model": "qwen2.5-vl-3b", "provenance": "label-v1"}
-        with mock.patch("src.models.resolve_model_revisions", return_value={
-            "model_id": "Qwen/Qwen2.5-VL-3B-Instruct", "revision": commit,
-            "processor_revision": commit,
-        }):
-            provenance = script.pinned_provenance(grid)
+        patches = [
+            mock.patch("src.models.resolve_model_revisions", return_value={
+                "model_id": "Qwen/Qwen2.5-VL-3B-Instruct", "revision": commit,
+                "processor_revision": commit,
+            }),
+        ]
+        if importlib.util.find_spec("transformers") is None:
+            patches.append(mock.patch("importlib.metadata.version", return_value="0.0.0-test"))
+        with patches[0]:
+            if len(patches) > 1:
+                with patches[1]:
+                    provenance = script.pinned_provenance(grid)
+            else:
+                provenance = script.pinned_provenance(grid)
         record = json.loads(provenance)
         self.assertEqual(record["label"], "label-v1")
         hashed = set(record["source_sha256"])
@@ -558,6 +568,43 @@ class RunGridMainTests(unittest.TestCase):
         # The backend refuses to load a model from an unpinned provenance.
         with self.assertRaisesRegex(ValueError, "40-hex"):
             WhiteboxBackend({"provenance": "label-v1", "model": "qwen2.5-vl-3b", "seed": 0})
+
+    def test_split_and_only_filter(self):
+        from unittest import mock
+
+        import scripts.run_whitebox_grid as script
+
+        repo_root = Path(__file__).resolve().parent.parent
+        grid = yaml.safe_load((repo_root / "configs" / "whitebox_grid.yaml").read_text())
+        all_configs = script.expand_grid_configs(grid)
+        subset = script._filter_configs(all_configs, ["clean", "pgd_eps8_adaptive_bpda"])
+        self.assertEqual([n for n, _ in subset], ["clean", "pgd_eps8_adaptive_bpda"])
+        with self.assertRaises(ValueError):
+            script._filter_configs(all_configs, ["nonexistent_run"])
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ran = []
+            backend = mock.MagicMock()
+            backend.examples.return_value = [{"example_id": "1"}]
+
+            def fake_run(cfg, _backend, run_dir, warmup=1):
+                ran.append(Path(run_dir).name)
+                return 0
+
+            with mock.patch.object(script, "pinned_provenance", return_value="{}"), \
+                 mock.patch.object(script, "create_backend", return_value=backend) as create_mock, \
+                 mock.patch.object(script, "run", side_effect=fake_run):
+                rc = script.main([
+                    "--config", str(repo_root / "configs" / "whitebox_grid.yaml"),
+                    "--output-dir", tmpdir,
+                    "--split", "dev",
+                    "--only", "clean",
+                ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(ran, ["clean"])
+            create_mock.assert_called_once()
+            self.assertEqual(create_mock.call_args.kwargs["split"], "dev")
+            self.assertFalse((Path(tmpdir) / "summary.csv").exists())
 
     def test_source_hash_refuses_an_entry_that_matches_no_file(self):
         from src.eval import whitebox_backend
