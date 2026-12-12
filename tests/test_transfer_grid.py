@@ -21,6 +21,7 @@ from src.eval.dataset import VQAExample, save_subset_manifest
 from src.eval.runner import run
 from src.eval.transfer_backend import (
     ENSEMBLE,
+    Crafter,
     TransferBackend,
     attack_defense,
     check_config,
@@ -97,9 +98,13 @@ def _config(manifest: Path, attack: str, **overrides):
     return cfg
 
 
-def _backend(img_dir: Path, cfg, surrogates=None) -> TransferBackend:
-    return TransferBackend(cfg, vlm=_FakeVLM(), surrogates=surrogates or _surrogates(),
-                           images_dir=img_dir, device="cpu")
+def _crafter(tmp: Path, img_dir: Path, surrogates=None) -> Crafter:
+    return Crafter(tmp / "crafted", surrogates=surrogates or _surrogates(),
+                   images_dir=img_dir, device="cpu")
+
+
+def _backend(tmp: Path, img_dir: Path, cfg) -> TransferBackend:
+    return TransferBackend(cfg, store_dir=tmp / "crafted", vlm=_FakeVLM(), images_dir=img_dir)
 
 
 class TransferGridConfigTests(unittest.TestCase):
@@ -113,6 +118,17 @@ class TransferGridConfigTests(unittest.TestCase):
         self.assertIn("llava-1.5-7b-4bit__clean", names)
         self.assertIn("qwen2.5-vl-3b__clean", names)
         self.assertIn("qwen2.5-vl-3b__targeted_ensemble_2_eps8_std", names)
+
+    def test_pinned_provenance_binds_commits_and_sources_per_model(self):
+        grid = yaml.safe_load((REPO_ROOT / "configs" / "transfer_grid.yaml").read_text())
+        configs = expand_transfer_configs(
+            grid, provenance=lambda m: run_transfer_grid.pinned_provenance(grid, m))
+        by_model = {cfg["model"]: json.loads(cfg["provenance"]) for _, cfg in configs}
+        for model, provenance in by_model.items():
+            self.assertEqual(provenance["checkpoint"]["revision"], grid["model_revisions"][model])
+            self.assertIn("src/attacks/embedding_attack.py", provenance["source_sha256"])
+        with self.assertRaisesRegex(ValueError, "unknown grid keys"):
+            expand_transfer_configs({**grid, "model_revision": "x"})
 
     def test_check_config_refuses_what_the_backend_cannot_run(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -139,7 +155,7 @@ class TransferGridConfigTests(unittest.TestCase):
             check_config(_config(manifest, "targeted_ensemble"))
 
 
-class TransferBackendTests(unittest.TestCase):
+class CrafterTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.tmp = Path(self._tmp.name)
@@ -151,10 +167,10 @@ class TransferBackendTests(unittest.TestCase):
     def test_targeted_ensemble_moves_toward_the_target_image(self):
         cfg = _config(self.manifest, "targeted_ensemble")
         surrogates = _surrogates()
-        backend = _backend(self.img_dir, cfg, surrogates)
-        (example,) = backend.examples(cfg)
-        clean = backend._clean_tensor(example)
-        adv = backend.craft(example, cfg["attack"], None, seed=1)
+        crafter = _crafter(self.tmp, self.img_dir, surrogates)
+        (example,) = crafter.examples(cfg)
+        clean = crafter._clean_tensor(example)
+        adv = crafter.craft(example, cfg, None, seed=1)
         delta = (adv - clean).mean(dim=(0, 2, 3))
         # Target is red, clean is gray: red goes up, green and blue go down.
         self.assertGreater(delta[0].item(), 0)
@@ -165,43 +181,28 @@ class TransferBackendTests(unittest.TestCase):
         for name in ENSEMBLE:
             self.assertGreater(surrogates[name].calls, 0)
 
-    def test_targeted_ensemble_runs_through_runner(self):
-        cfg = _config(self.manifest, "targeted_ensemble")
-        written = run(cfg, _backend(self.img_dir, cfg), self.tmp / "out", warmup=0)
-        self.assertEqual(written, 2)
-        rows = [json.loads(l) for l in (self.tmp / "out" / "results.jsonl").read_text().splitlines()]
-        self.assertEqual({r["target"] for r in rows}, {"dog"})
-
     def test_target_must_be_an_annotated_dev_example(self):
+        crafter = _crafter(self.tmp, self.img_dir)
         cfg = _config(self.manifest, "targeted_ensemble")
         cfg["attack"]["params"]["target"] = "banana"
         with self.assertRaisesRegex(ValueError, "not an annotated answer"):
-            _backend(self.img_dir, cfg).examples(cfg)
+            crafter.examples(cfg)
         cfg = _config(self.manifest, "targeted_ensemble")
         cfg["attack"]["params"]["target_question_id"] = 100  # the eval example
         with self.assertRaisesRegex(ValueError, "use a dev example"):
-            _backend(self.img_dir, cfg).examples(cfg)
+            crafter.examples(cfg)
 
-    def test_craft_uses_the_running_configs_vision_encoder(self):
-        clean_cfg = _config(self.manifest, "none")
+    def test_craft_uses_the_configs_vision_encoder(self):
         surrogates = _surrogates()
-        backend = _backend(self.img_dir, clean_cfg, surrogates)
-        backend.examples(clean_cfg)
+        crafter = _crafter(self.tmp, self.img_dir, surrogates)
         for encoder, name in (("openai/clip-vit-large-patch14-336", "clip-vit-large-patch14-336"),
                               ("openai/clip-vit-base-patch16", "clip-vit-base-patch16")):
             cfg = _config(self.manifest, "clip_spectral", vision_encoder=encoder)
-            (example,) = backend.examples(cfg)
+            (example,) = crafter.examples(cfg)
             before = {n: s.calls for n, s in surrogates.items()}
-            backend.craft(example, cfg["attack"], None, seed=1)
+            crafter.craft(example, cfg, None, seed=1)
             used = {n for n, s in surrogates.items() if s.calls != before[n]}
             self.assertEqual(used, {name})
-
-    def test_craft_refuses_an_attack_examples_was_not_called_for(self):
-        cfg = _config(self.manifest, "clip_spectral")
-        backend = _backend(self.img_dir, cfg)
-        (example,) = backend.examples(_config(self.manifest, "none"))
-        with self.assertRaises(RuntimeError):
-            backend.craft(example, cfg["attack"], None, seed=1)
 
     def test_adaptive_defenses_seen_by_the_attack(self):
         self.assertIsInstance(attack_defense(JPEG, 7), BPDADefense)
@@ -218,30 +219,113 @@ class TransferBackendTests(unittest.TestCase):
         cfg = _config(self.manifest, "targeted_ensemble", adaptive=True, defenses=[RRP, JPEG])
         cfg["attack"]["params"]["eot_samples"] = 4
         surrogates = _surrogates()
-        backend = _backend(self.img_dir, cfg, surrogates)
-        (example,) = backend.examples(cfg)
+        crafter = _crafter(self.tmp, self.img_dir, surrogates)
+        (example,) = crafter.examples(cfg)
+        crafter.craft(example, cfg, None, seed=1)  # caches the target features
         before = {n: surrogates[n].calls for n in ENSEMBLE}
-        backend.craft(example, cfg["attack"], RRP, seed=1)
+        crafter.craft(example, cfg, RRP, seed=1)
         steps = cfg["attack"]["steps"]
-        for name in ENSEMBLE:  # target features are cached from examples()/earlier
-            self.assertGreaterEqual(surrogates[name].calls - before[name], steps * 4)
+        for name in ENSEMBLE:
+            self.assertEqual(surrogates[name].calls - before[name], steps * 4)
         with mock.patch("src.eval.transfer_backend.BPDADefense", wraps=BPDADefense) as bpda:
-            adv = backend.craft(example, cfg["attack"], JPEG, seed=1)
+            adv = crafter.craft(example, cfg, JPEG, seed=1)
         bpda.assert_called_once()
-        self.assertGreater((adv - backend._clean_tensor(example)).abs().max().item(), 0)
+        self.assertGreater((adv - crafter._clean_tensor(example)).abs().max().item(), 0)
 
     def test_adaptive_clip_spectral_gets_gradients_through_jpeg(self):
         cfg = _config(self.manifest, "clip_spectral", adaptive=True, defenses=[JPEG])
-        backend = _backend(self.img_dir, cfg)
+        surrogates = _surrogates()
+        grads = []
+        fake = surrogates["clip-vit-base-patch16"]
+        embed = fake.embed
+
+        def recording_embed(x):
+            # x is the defended image; its gradient is what BPDA passes back.
+            if x.requires_grad:
+                x.register_hook(lambda g: grads.append(g.abs().sum().item()))
+            return embed(x)
+
+        fake.embed = recording_embed
+        crafter = _crafter(self.tmp, self.img_dir, surrogates)
+        (example,) = crafter.examples(cfg)
+        adv = crafter.craft(example, cfg, JPEG, seed=1)
+        self.assertTrue(grads)
+        self.assertGreater(min(grads), 0)
+        self.assertLessEqual((adv - crafter._clean_tensor(example)).abs().max().item(), EPS + 1e-6)
+
+
+class TransferBackendTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+        self.manifest, self.img_dir = _subset(self.tmp)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_crafted_images_run_through_runner_for_both_models(self):
+        cfg = _config(self.manifest, "targeted_ensemble")
+        crafter = _crafter(self.tmp, self.img_dir)
+        self.assertEqual(crafter.precraft(cfg), 1)
+        qwen = {**cfg, "model": "qwen2.5-vl-3b"}
+        self.assertEqual(crafter.precraft(qwen), 0)  # shared across target models
+        for model_cfg in (cfg, qwen):
+            out = self.tmp / model_cfg["model"]
+            written = run(model_cfg, _backend(self.tmp, self.img_dir, model_cfg), out, warmup=0)
+            self.assertEqual(written, 2)
+            rows = [json.loads(l) for l in (out / "results.jsonl").read_text().splitlines()]
+            self.assertEqual({r["target"] for r in rows}, {"dog"})
+        stored = sorted((self.tmp / "crafted").glob("*.png"))
+        self.assertEqual(len(stored), 1)
+        cached = next((self.tmp / "llava-1.5-7b-4bit" / "images").glob("*.png"))
+        self.assertEqual(cached.read_bytes(), stored[0].read_bytes())
+
+    def test_adaptive_images_are_crafted_per_defense(self):
+        cfg = _config(self.manifest, "targeted_ensemble", adaptive=True, defenses=[RRP, JPEG])
+        self.assertEqual(_crafter(self.tmp, self.img_dir).precraft(cfg), 2)
+        self.assertEqual(run(cfg, _backend(self.tmp, self.img_dir, cfg), self.tmp / "out", warmup=0), 2)
+
+    def test_uncrafted_or_changed_images_are_refused(self):
+        cfg = _config(self.manifest, "targeted_ensemble")
+        with self.assertRaisesRegex(FileNotFoundError, "craft phase"):
+            run(cfg, _backend(self.tmp, self.img_dir, cfg), self.tmp / "out", warmup=0)
+        _crafter(self.tmp, self.img_dir).precraft(cfg)
+        (png,) = (self.tmp / "crafted").glob("*.png")
+        png.write_bytes(png.read_bytes() + b"x")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            run(cfg, _backend(self.tmp, self.img_dir, cfg), self.tmp / "out2", warmup=0)
+
+    def test_craft_refuses_an_attack_examples_was_not_called_for(self):
+        cfg = _config(self.manifest, "clip_spectral")
+        backend = _backend(self.tmp, self.img_dir, cfg)
+        (example,) = backend.examples(_config(self.manifest, "none"))
+        with self.assertRaises(RuntimeError):
+            backend.craft(example, cfg["attack"], None, seed=1)
+
+    def test_validate_png_checks_shape(self):
+        cfg = _config(self.manifest, "clip_spectral")
+        backend = _backend(self.tmp, self.img_dir, cfg)
         (example,) = backend.examples(cfg)
-        adv = backend.craft(example, cfg["attack"], JPEG, seed=1)
-        clean = backend._clean_tensor(example)
-        self.assertGreater((adv - clean).abs().max().item(), 0)
-        self.assertLessEqual((adv - clean).abs().max().item(), EPS + 1e-6)
+        small = self.tmp / "small.png"
+        Image.new("RGB", (1, 1), color=(90, 90, 90)).save(small)
+        with self.assertRaisesRegex(ValueError, "shape"):
+            backend.validate_png(small, example, cfg["attack"])
+
+
+class _StubCrafter:
+    """Crafter for main(): crafts nothing; clip_spectral fails."""
+
+    def __init__(self, store_dir):
+        pass
+
+    def precraft(self, config):
+        if config["attack"]["name"] == "clip_spectral":
+            raise RuntimeError("boom")
+        return 0
 
 
 class _StubBackend:
-    """Backend for main(): clean pixels for every attack; clip_spectral fails."""
+    """Backend for main(): clean pixels for every attack."""
 
     def __init__(self, config):
         self.model = config["model"]
@@ -250,8 +334,6 @@ class _StubBackend:
         return [{"example_id": "100", "fingerprint": "f", "answers": ["cat"] * 10}]
 
     def craft(self, example, attack, defense, seed):
-        if attack["name"] == "clip_spectral":
-            raise RuntimeError("boom")
         return torch.full((1, 3, 4, 4), 0.5)
 
     def save_png(self, image, path):
@@ -275,10 +357,12 @@ class _StubBackend:
         return 1.0, None
 
 
-def stub_create(config):
+def stub_create(config, *, store_dir):
     return _StubBackend(config)
 
 
+@mock.patch("scripts.run_transfer_grid.pinned_provenance", lambda grid, model: "test-provenance")
+@mock.patch("scripts.run_transfer_grid.Crafter", _StubCrafter)
 class TransferGridMainTests(unittest.TestCase):
     def _grid(self, tmp: Path, manifest: Path, spectral: bool) -> Path:
         grid = yaml.safe_load((REPO_ROOT / "configs" / "transfer_grid.yaml").read_text())
@@ -302,9 +386,10 @@ class TransferGridMainTests(unittest.TestCase):
                 ["--config", str(self._grid(tmp, manifest, spectral=True)),
                  "--output-dir", str(out), "--warmup", "0"])
             self.assertEqual(code, 1)
-            # Both models' clean runs ran although llava's spectral runs failed first.
+            # Both models' clean runs ran although the spectral crafts failed first.
             for model in ("llava-1.5-7b-4bit", "qwen2.5-vl-3b"):
                 self.assertTrue((out / f"{model}__clean" / "results.jsonl").exists())
+                self.assertFalse((out / f"{model}__clip_spectral_1_eps8_std").exists())
             self.assertFalse((out / "summary.csv").exists())
 
     def test_summary_reads_only_this_grids_run_directories(self):

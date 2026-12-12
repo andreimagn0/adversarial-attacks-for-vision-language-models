@@ -7,7 +7,12 @@ models:
   - qwen2.5-vl-3b
 
 backend: src.eval.transfer_backend:create
-provenance: transfer-grid-v1
+provenance: transfer-grid-v1  # label; the script adds model commits + source hashes
+# Model and processor revisions (branch, tag or commit), resolved to commits
+# once per run. Pinned to the commits #23 (LLaVA) and the white-box grid (Qwen) used.
+model_revisions:
+  llava-1.5-7b-4bit: b234b804b114d9e37bb655e11cbbb5f5e971b7a9
+  qwen2.5-vl-3b: 66285546d2b821cf421d4f5eb2576359d3770cd3
 subset: data/subset_vqav2.json
 seed: 42
 

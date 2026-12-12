@@ -4,10 +4,19 @@ Usage (from repository root, on a GPU node):
     python3 scripts/run_transfer_grid.py --config configs/transfer_grid.yaml \\
         --output-dir results/transfer
 
-Every expanded config is checked before any model loads. A run that fails
-(e.g. CUDA OOM) is reported and the remaining runs continue; rerunning the
-same command resumes. ``summary.csv`` is written only when every run is
-complete, from this grid's run directories alone.
+Every expanded config is checked before any model loads. Then two phases,
+so CLIP surrogates and a VLM are never on the GPU together:
+
+1. craft: every attack image, once for both models, into
+   ``<output-dir>/crafted`` (:class:`src.eval.transfer_backend.Crafter`);
+2. evaluate: one model at a time, each run through the #24 runner.
+
+Each run's provenance pins the model and processor commits and hashes the
+source files, so after a code or checkpoint change the runner refuses to
+resume into the old directories. A failed craft or run (e.g. CUDA OOM) is
+reported and the rest continue; rerunning the same command resumes.
+``summary.csv`` is written only when every run is complete, from this grid's
+run directories alone.
 """
 
 from __future__ import annotations
@@ -29,8 +38,13 @@ if str(_REPO_ROOT) not in sys.path:
 from scripts.aggregate import aggregate_rows, write_summary_csv
 from scripts.run_whitebox_grid import collect_rows
 from src.eval.dataset import load_subset_manifest
-from src.eval.runner import run, validate_config
-from src.eval.transfer_backend import check_config
+from src.eval.runner import canonical, run, validate_config
+from src.eval.transfer_backend import Crafter, check_config, source_sha256
+
+GRID_KEYS = {
+    "models", "model_revisions", "backend", "provenance", "subset", "seed", "defenses",
+    "standard_attacks", "adaptive_attacks",
+}
 
 
 def load_factory(spec: str) -> Callable[[dict[str, Any]], Any]:
@@ -44,8 +58,33 @@ def load_factory(spec: str) -> Callable[[dict[str, Any]], Any]:
     return factory
 
 
-def expand_transfer_configs(grid: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
-    """Expand ``configs/transfer_grid.yaml`` into validated runner configs."""
+def pinned_provenance(grid: dict[str, Any], model: str) -> str:
+    """Run provenance for ``model``: grid label, immutable commits, source hashes."""
+    from importlib.metadata import version
+
+    from src.models import resolve_model_revisions
+
+    revision = (grid.get("model_revisions") or {}).get(model)
+    return canonical({
+        "label": grid["provenance"],
+        "checkpoint": resolve_model_revisions(model, revision=revision),
+        "source_sha256": source_sha256(),
+        "packages": {name: version(name) for name in
+                     ("torch", "transformers", "pillow", "open-clip-torch")},
+    })
+
+
+def expand_transfer_configs(
+    grid: dict[str, Any], provenance: Optional[Callable[[str], str]] = None
+) -> list[tuple[str, dict[str, Any]]]:
+    """Expand ``configs/transfer_grid.yaml`` into validated runner configs.
+
+    ``provenance(model)`` defaults to the YAML label (enough for ``--dry-run``
+    and tests); real runs pass :func:`pinned_provenance`.
+    """
+    unknown = set(grid) - GRID_KEYS
+    if unknown:  # e.g. a misspelled model_revisions would silently use the hub's main
+        raise ValueError(f"unknown grid keys {sorted(unknown)}; expected {sorted(GRID_KEYS)}")
     configs: list[tuple[str, dict[str, Any]]] = []
 
     def add(run_name: str, cfg: dict[str, Any]) -> None:
@@ -57,7 +96,7 @@ def expand_transfer_configs(grid: dict[str, Any]) -> list[tuple[str, dict[str, A
         base = {
             "model": model,
             "backend": grid["backend"],
-            "provenance": grid["provenance"],
+            "provenance": provenance(model) if provenance else grid["provenance"],
             "subset": grid["subset"],
             "seed": grid["seed"],
             "defenses": grid["defenses"],
@@ -145,17 +184,37 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     create_backend = load_factory(grid["backend"])
+    configs = expand_transfer_configs(grid, provenance=lambda m: pinned_provenance(grid, m))
     out_root = Path(args.output_dir)
+    store_dir = out_root / "crafted"
     failed: list[str] = []
-    # One model at a time to stay within 10 GB MIG VRAM.
+
+    # Phase 1: craft. Images do not depend on the target model, so the second
+    # model's configs find theirs already stored.
+    crafter = Crafter(store_dir)
+    for run_name, cfg in configs:
+        try:
+            made = crafter.precraft(cfg)
+        except Exception:
+            traceback.print_exc()
+            failed.append(run_name)
+            continue
+        if made:
+            print(f"[{run_name}] crafted {made} images into {store_dir}")
+    crafter = None
+    _release_gpu()
+
+    # Phase 2: evaluate, one model at a time to stay within 10 GB MIG VRAM.
     backend, backend_model = None, None
     for run_name, cfg in configs:
+        if run_name in failed:
+            continue
         model = cfg["model"]
         if model != backend_model:
             backend, backend_model = None, model
             _release_gpu()
             try:
-                backend = create_backend(cfg)
+                backend = create_backend(cfg, store_dir=store_dir)
             except Exception:
                 traceback.print_exc()
         if backend is None:

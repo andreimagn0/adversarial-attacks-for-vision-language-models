@@ -1,4 +1,4 @@
-"""Backend adapter for the transfer attack x preprocessing defense grid (#30).
+"""Transfer attack x preprocessing defense grid (#30): crafting and evaluation.
 
 Attacks are crafted on CLIP surrogates (:mod:`src.attacks.surrogates`) and
 evaluated on both target models (``llava-1.5-7b-4bit`` and ``qwen2.5-vl-3b``):
@@ -32,14 +32,20 @@ Adaptive runs put the defense inside every surrogate forward pass, picked by
 For clip_spectral the clean reference embedding also goes through the attack's
 defense, so under random_resize_pad it is one draw of the clean image.
 
-Surrogates are loaded lazily on ``device`` and kept for the backend's lifetime,
-next to the target VLM.
+Two phases, so surrogate weights never share the ~10 GB MIG slice with a VLM:
+
+1. :class:`Crafter` (surrogates only) writes every attack image into a
+   :class:`CraftStore`, keyed by :func:`craft_key`. The key leaves out the
+   target model, so both models are scored on the same PNGs.
+2. :class:`TransferBackend` (VLM only) is the runner backend; its ``craft``
+   reads the stored image and fails if it was never crafted.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any, Optional
 
@@ -54,8 +60,9 @@ from src.attacks.surrogates import REGISTRY, load_surrogate
 from src.attacks.targeted_ensemble import TargetedEnsembleAttack, image_targets
 from src.defenses import Defense
 from src.eval.dataset import load_subset_manifest
+from src.eval.runner import digest
 from src.eval.vqa_metric import normalize_answer, vqa_accuracy
-from src.eval.whitebox_backend import ADAPTIVE_FAMILIES, build_defense
+from src.eval.whitebox_backend import ADAPTIVE_FAMILIES, build_defense, pinned_checkpoint
 from src.models import load_model
 from src.models.preprocess import canonicalize, check_linf, load_png, save_adv_png
 
@@ -72,6 +79,45 @@ ATTACK_PARAMS = {
     "clip_spectral": {"target"},
     "targeted_ensemble": {"target", "target_question_id", "eot_samples"},
 }
+
+# Files whose code decides the crafted images, predictions and scores. Their
+# hashes go into the run provenance (so the runner refuses to resume after an
+# edit) and into every craft key (so stored images are recrafted).
+SOURCE_GLOBS = (
+    "src/eval/transfer_backend.py",
+    "src/eval/whitebox_backend.py",  # build_defense, ADAPTIVE_FAMILIES
+    "src/eval/dataset.py",
+    "src/eval/vqa_metric.py",
+    "src/eval/runner.py",  # per-example seeds and image cache keys
+    "src/attacks/attack.py",
+    "src/attacks/bpda.py",
+    "src/attacks/eot.py",
+    "src/attacks/embedding_attack.py",
+    "src/attacks/surrogates.py",
+    "src/attacks/targeted_ensemble.py",
+    "src/defenses/*.py",
+    "src/models/__init__.py",
+    "src/models/base.py",
+    "src/models/preprocess.py",
+    "src/models/llava.py",
+    "src/models/qwen.py",
+    "uv.lock",
+)
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def source_sha256() -> dict[str, str]:
+    """``{relative path: sha256}`` for :data:`SOURCE_GLOBS`."""
+    paths = set()
+    for pattern in SOURCE_GLOBS:
+        matched = list(_ROOT.glob(pattern))
+        if not matched:  # a renamed module must not silently drop out of the identity
+            raise FileNotFoundError(f"SOURCE_GLOBS entry {pattern!r} matches no file")
+        paths.update(matched)
+    return {
+        str(p.relative_to(_ROOT)): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in sorted(paths)
+    }
 
 
 def surrogate_names(attack_name: str, vision_encoder: str) -> tuple[str, ...]:
@@ -96,7 +142,7 @@ def check_config(config: dict[str, Any]) -> None:
     """Refuse a runner config this backend cannot run, before any model loads.
 
     The target example itself is checked against the manifest in
-    :meth:`TransferBackend.examples`.
+    :meth:`Crafter.examples` / :meth:`TransferBackend.examples`.
     """
     attack = config["attack"]
     name, params = attack["name"], attack["params"]
@@ -146,16 +192,87 @@ def attack_defense(defense_cfg: Optional[dict[str, Any]], seed: int) -> Optional
     raise ValueError(f"No adaptive attack for defense {defense_cfg['name']!r}")
 
 
-class _DefendedSurrogate:
-    """A surrogate whose ``embed`` sees the defended image (for ``disrupt``)."""
+def runner_seed(config: dict[str, Any], example_id: str) -> int:
+    """The per-example seed :func:`src.eval.runner.run` passes to ``craft``.
 
-    def __init__(self, surrogate: Any, defense: Any) -> None:
-        self.surrogate = surrogate
-        self.defense = defense
-        self.name = surrogate.name
+    Duplicated from the runner so images can be crafted before it runs. The
+    seed is part of :func:`craft_key`, so if the two ever disagree the
+    evaluation finds no stored image and fails, rather than using another one.
+    """
+    return int(digest([config["seed"], example_id])[:8], 16)
 
-    def embed(self, x: Tensor) -> Tensor:
-        return self.surrogate.embed(self.defense.defend(x))
+
+def craft_key(
+    config: dict[str, Any],
+    example: dict[str, Any],
+    defense_cfg: Optional[dict[str, Any]],
+    seed: int,
+    sources: dict[str, str],
+) -> str:
+    """Identity of one attack image. ``defense_cfg`` is ``None`` for standard
+    attacks, whose one image serves every defense; the target model is left out."""
+    return digest({
+        "sources": sources,
+        "attack": config["attack"],
+        "vision_encoder": config["vision_encoder"],
+        "adaptive": config["adaptive"],
+        "defense": defense_cfg,
+        "example_id": example["example_id"],
+        "fingerprint": example["fingerprint"],
+        "seed": seed,
+    })
+
+
+def _check_png(path: Path, clean: Tensor, eps: float) -> Tensor:
+    """Decode ``path`` and check shape and budget against ``clean``."""
+    loaded = load_png(path).unsqueeze(0)
+    if loaded.shape != clean.shape:
+        raise ValueError(
+            f"PNG {path} has shape {tuple(loaded.shape)}; expected {tuple(clean.shape)}"
+        )
+    linf = check_linf(loaded, clean, eps)
+    if linf > eps * 255.0 + LINF_TOLERANCE:
+        raise ValueError(f"PNG {path} exceeds eps={eps}: L_inf={linf}/255")
+    return loaded
+
+
+class CraftStore:
+    """Attack PNGs by :func:`craft_key`, each with a ``{sha256}`` sidecar written last."""
+
+    def __init__(self, directory: str | Path) -> None:
+        self.directory = Path(directory)
+
+    def _paths(self, key: str) -> tuple[Path, Path]:
+        return self.directory / f"{key}.png", self.directory / f"{key}.json"
+
+    def has(self, key: str) -> bool:
+        png, sidecar = self._paths(key)
+        return png.exists() and sidecar.exists()
+
+    def put(self, key: str, image: Tensor, clean: Tensor, eps: float) -> None:
+        png, sidecar = self._paths(key)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        temporary = png.with_suffix(".tmp.png")
+        save_adv_png(image, temporary)
+        _check_png(temporary, clean, eps)
+        with temporary.open("rb") as handle:
+            os.fsync(handle.fileno())
+        os.replace(temporary, png)
+        sha = hashlib.sha256(png.read_bytes()).hexdigest()
+        tmp_sidecar = sidecar.with_suffix(".tmp.json")
+        tmp_sidecar.write_text(json.dumps({"sha256": sha}))
+        os.replace(tmp_sidecar, sidecar)
+
+    def get(self, key: str) -> Path:
+        png, sidecar = self._paths(key)
+        if not self.has(key):
+            raise FileNotFoundError(
+                f"no crafted image {png.name} in {self.directory}; run the craft phase "
+                "first (scripts/run_transfer_grid.py does both phases)"
+            )
+        if json.loads(sidecar.read_text()) != {"sha256": hashlib.sha256(png.read_bytes()).hexdigest()}:
+            raise ValueError(f"crafted image {png} does not match its checksum")
+        return png
 
 
 def _pixels(path: str | Path) -> Tensor:
@@ -163,38 +280,14 @@ def _pixels(path: str | Path) -> Tensor:
         return canonicalize(img).float().div(255.0).unsqueeze(0)
 
 
-class TransferBackend:
-    """``src.eval.runner.Backend`` implementation for transfer grid runs (#30).
+class _Examples:
+    """Subset examples, clean pixels and the target image, shared by both phases."""
 
-    One backend serves every run of one target model; :meth:`examples` (which
-    the runner calls first) selects the run whose attack :meth:`craft` crafts.
-    """
-
-    def __init__(
-        self,
-        config: dict[str, Any],
-        *,
-        vlm: Optional[Any] = None,
-        surrogates: Optional[dict[str, Any]] = None,
-        images_dir: str | Path = "data/images/val2014",
-        split: str = "eval",
-        device: Optional[str] = None,
-    ) -> None:
-        self.model = config["model"]
+    def __init__(self, images_dir: str | Path, split: str) -> None:
         self.images_dir = Path(images_dir)
         self.split = split
-        self.device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
-        self._vlm = vlm if vlm is not None else load_model(config["model"], seed=config["seed"])
-        self._surrogates: dict[str, Any] = dict(surrogates or {})
         self._clean_cache: dict[str, Tensor] = {}
-        self._active: Optional[dict[str, Any]] = None
         self._target_pixels: Optional[Tensor] = None
-        self._target_features: dict[str, Tensor] = {}
-
-    def _surrogate(self, name: str) -> Any:
-        if name not in self._surrogates:
-            self._surrogates[name] = load_surrogate(name, device=self.device)
-        return self._surrogates[name]
 
     def _load_target(self, config: dict[str, Any], eval_examples: list[Any]) -> str:
         """Check the target example and load its image; return the image's sha256."""
@@ -217,14 +310,13 @@ class TransferBackend:
                 f"Missing target image {path}. Run scripts/prepare_vqav2_subset.py --download-images."
             )
         pixels = _pixels(path)
-        if self._target_pixels is None or not torch.equal(pixels, self._target_pixels):
-            self._target_pixels = pixels
-            self._target_features = {}
+        self._set_target(pixels)
         return hashlib.sha256(pixels.numpy().tobytes()).hexdigest()
 
+    def _set_target(self, pixels: Tensor) -> None:
+        self._target_pixels = pixels
+
     def examples(self, config: dict[str, Any]) -> list[dict[str, Any]]:
-        if config["model"] != self.model:
-            raise ValueError(f"this backend serves {self.model}, not {config['model']}")
         check_config(config)
         manifest_examples = load_subset_manifest(config["subset"], split=self.split)
         target_sha256 = None
@@ -260,7 +352,6 @@ class TransferBackend:
                     "image_path": str(img_path),
                 }
             )
-        self._active = config
         return records
 
     def _clean_tensor(self, example: dict[str, Any]) -> Tensor:
@@ -268,6 +359,67 @@ class TransferBackend:
         if eid not in self._clean_cache:
             self._clean_cache[eid] = _pixels(example["image_path"])
         return self._clean_cache[eid]
+
+
+def _weights_sha256(module: Any) -> str:
+    h = hashlib.sha256()
+    for name, tensor in sorted(module.state_dict().items()):
+        tensor = tensor.detach().cpu().contiguous()
+        h.update(f"{name}|{tensor.dtype}|{tuple(tensor.shape)}".encode())
+        h.update(tensor.reshape(-1).view(torch.uint8).numpy().tobytes())
+    return h.hexdigest()
+
+
+class Crafter(_Examples):
+    """Phase 1: craft attack images on the surrogates; no VLM is loaded.
+
+    Surrogates load lazily on ``device``. Their weight hashes are recorded in
+    ``<store>/surrogates.json`` on first load and checked on every later load,
+    because the surrogate loaders do not pin a revision.
+    """
+
+    def __init__(
+        self,
+        store_dir: str | Path,
+        *,
+        surrogates: Optional[dict[str, Any]] = None,
+        images_dir: str | Path = "data/images/val2014",
+        split: str = "eval",
+        device: Optional[str] = None,
+    ) -> None:
+        super().__init__(images_dir, split)
+        self.store = CraftStore(store_dir)
+        self.device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
+        self._surrogates: dict[str, Any] = dict(surrogates or {})
+        self._target_features: dict[str, Tensor] = {}
+        self._sources = source_sha256()
+
+    def _set_target(self, pixels: Tensor) -> None:
+        if self._target_pixels is None or not torch.equal(pixels, self._target_pixels):
+            self._target_features = {}
+        super()._set_target(pixels)
+
+    def _surrogate(self, name: str) -> Any:
+        if name not in self._surrogates:
+            surrogate = load_surrogate(name, device=self.device)
+            self._check_weights(name, _weights_sha256(surrogate.model))
+            self._surrogates[name] = surrogate
+        return self._surrogates[name]
+
+    def _check_weights(self, name: str, sha: str) -> None:
+        path = self.store.directory / "surrogates.json"
+        recorded = json.loads(path.read_text()) if path.exists() else {}
+        if name in recorded and recorded[name] != sha:
+            raise ValueError(
+                f"{name} weights changed since images in {self.store.directory} were "
+                "crafted; use a new --output-dir"
+            )
+        if name not in recorded:
+            recorded[name] = sha
+            self.store.directory.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp.json")
+            tmp.write_text(json.dumps(recorded, sort_keys=True, indent=1))
+            os.replace(tmp, path)
 
     def _target(self, name: str) -> Tensor:
         """Target image features in surrogate ``name``'s own embedding space."""
@@ -280,13 +432,12 @@ class TransferBackend:
     def craft(
         self,
         example: dict[str, Any],
-        attack_cfg: dict[str, Any],
+        config: dict[str, Any],
         defense_cfg: Optional[dict[str, Any]],
         seed: int,
     ) -> Tensor:
-        config = self._active
-        if config is None or attack_cfg != config["attack"]:
-            raise RuntimeError("call examples(config) for this run before craft()")
+        """One attack image for ``config``; :meth:`examples` must have run for it."""
+        attack_cfg = config["attack"]
         x_clean = self._clean_tensor(example)
         name = attack_cfg["name"]
         if name == "none":
@@ -327,18 +478,95 @@ class TransferBackend:
             raise ValueError(f"Unsupported transfer attack: {name!r}")
         return adversarial.to(device=x_clean.device, dtype=x_clean.dtype)
 
+    def precraft(self, config: dict[str, Any]) -> int:
+        """Craft every image ``config``'s run will ask for; return how many were new."""
+        if config["attack"]["name"] == "none":
+            return 0
+        made = 0
+        defenses = config["defenses"] if config["adaptive"] else [None]
+        for example in self.examples(config):
+            seed = runner_seed(config, example["example_id"])
+            for defense_cfg in defenses:
+                key = craft_key(config, example, defense_cfg, seed, self._sources)
+                if self.store.has(key):
+                    self.store.get(key)  # checksum
+                    continue
+                image = self.craft(example, config, defense_cfg, seed)
+                self.store.put(key, image, self._clean_tensor(example), float(config["attack"]["eps"]))
+                made += 1
+        return made
+
+
+class _DefendedSurrogate:
+    """A surrogate whose ``embed`` sees the defended image (for ``disrupt``)."""
+
+    def __init__(self, surrogate: Any, defense: Any) -> None:
+        self.surrogate = surrogate
+        self.defense = defense
+        self.name = surrogate.name
+
+    def embed(self, x: Tensor) -> Tensor:
+        return self.surrogate.embed(self.defense.defend(x))
+
+
+class TransferBackend(_Examples):
+    """Phase 2: ``src.eval.runner.Backend`` for one target model.
+
+    ``craft`` returns the image :class:`Crafter` stored for the same key. One
+    backend serves every run of its model; :meth:`examples` (which the runner
+    calls first) selects the run.
+    """
+
+    def __init__(
+        self,
+        config: dict[str, Any],
+        *,
+        store_dir: str | Path,
+        vlm: Optional[Any] = None,
+        images_dir: str | Path = "data/images/val2014",
+        split: str = "eval",
+    ) -> None:
+        super().__init__(images_dir, split)
+        self.model = config["model"]
+        self.store = CraftStore(store_dir)
+        if vlm is None:
+            # Load the exact commits the run identity names, never the hub's latest.
+            checkpoint = pinned_checkpoint(config)
+            vlm = load_model(
+                config["model"], seed=config["seed"], revision=checkpoint["revision"],
+                processor_revision=checkpoint["processor_revision"],
+            )
+        self._vlm = vlm
+        self._active: Optional[dict[str, Any]] = None
+        self._sources = source_sha256()
+
+    def examples(self, config: dict[str, Any]) -> list[dict[str, Any]]:
+        if config["model"] != self.model:
+            raise ValueError(f"this backend serves {self.model}, not {config['model']}")
+        records = super().examples(config)
+        self._active = config
+        return records
+
+    def craft(
+        self,
+        example: dict[str, Any],
+        attack_cfg: dict[str, Any],
+        defense_cfg: Optional[dict[str, Any]],
+        seed: int,
+    ) -> Tensor:
+        config = self._active
+        if config is None or attack_cfg != config["attack"]:
+            raise RuntimeError("call examples(config) for this run before craft()")
+        if attack_cfg["name"] == "none":
+            return self._clean_tensor(example).clone()
+        path = self.store.get(craft_key(config, example, defense_cfg, seed, self._sources))
+        return _check_png(path, self._clean_tensor(example), float(attack_cfg["eps"]))
+
     def save_png(self, image: Tensor, path: Path) -> None:
         save_adv_png(image, path)
 
     def validate_png(self, path: Path, example: dict[str, Any], attack_cfg: dict[str, Any]) -> None:
-        loaded = load_png(path).unsqueeze(0)
-        x_clean = self._clean_tensor(example)
-        eps = float(attack_cfg["eps"])
-        linf = check_linf(loaded, x_clean, eps)
-        if linf > eps * 255.0 + LINF_TOLERANCE:
-            raise ValueError(
-                f"Adversarial PNG {path} exceeds eps={eps}: L_inf={linf}/255"
-            )
+        _check_png(path, self._clean_tensor(example), float(attack_cfg["eps"]))
 
     def load_png(self, path: Path) -> Tensor:
         return load_png(path).unsqueeze(0)
@@ -371,6 +599,6 @@ class TransferBackend:
         return acc, target_hit
 
 
-def create(config: dict[str, Any]) -> TransferBackend:
+def create(config: dict[str, Any], *, store_dir: str | Path) -> TransferBackend:
     """Factory entry point referenced by ``backend: src.eval.transfer_backend:create``."""
-    return TransferBackend(config)
+    return TransferBackend(config, store_dir=store_dir)
