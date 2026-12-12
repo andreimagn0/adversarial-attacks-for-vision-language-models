@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import gc
 import importlib
+import json
 from pathlib import Path
 import sys
 import traceback
@@ -39,7 +40,13 @@ from scripts.aggregate import aggregate_rows, write_summary_csv
 from scripts.run_whitebox_grid import collect_rows
 from src.eval.dataset import load_subset_manifest
 from src.eval.runner import canonical, run, validate_config
-from src.eval.transfer_backend import Crafter, check_config, source_sha256
+from src.eval.transfer_backend import (
+    Crafter,
+    check_config,
+    source_sha256,
+    surrogate_names,
+    surrogate_weights_sha256,
+)
 
 GRID_KEYS = {
     "models", "model_revisions", "backend", "provenance", "subset", "seed", "defenses",
@@ -58,8 +65,15 @@ def load_factory(spec: str) -> Callable[[dict[str, Any]], Any]:
     return factory
 
 
-def pinned_provenance(grid: dict[str, Any], model: str) -> str:
-    """Run provenance for ``model``: grid label, immutable commits, source hashes."""
+def grid_surrogates(grid: dict[str, Any]) -> set[str]:
+    """Registry names of every surrogate the grid's attacks run on."""
+    attacks = grid.get("standard_attacks", []) + grid.get("adaptive_attacks", [])
+    return {n for a in attacks for n in surrogate_names(a["name"], a["vision_encoder"])}
+
+
+def pinned_provenance(grid: dict[str, Any], model: str, surrogate_weights: dict[str, str]) -> str:
+    """Run provenance for ``model``: grid label, immutable commits, source and
+    surrogate weight hashes."""
     from importlib.metadata import version
 
     from src.models import resolve_model_revisions
@@ -69,6 +83,7 @@ def pinned_provenance(grid: dict[str, Any], model: str) -> str:
         "label": grid["provenance"],
         "checkpoint": resolve_model_revisions(model, revision=revision),
         "source_sha256": source_sha256(),
+        "surrogate_weights_sha256": surrogate_weights,
         "packages": {name: version(name) for name in
                      ("torch", "transformers", "pillow", "open-clip-torch")},
     })
@@ -160,6 +175,23 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def stale_runs(configs: list[tuple[str, dict[str, Any]]], out_root: Path, warmup: int) -> list[str]:
+    """Run directories whose ``run.json`` the runner would refuse to resume.
+
+    Checked before crafting, so a code or checkpoint change is reported up
+    front instead of after hours of crafting into the old store. (The runner
+    also compares example fingerprints, which this does not.)
+    """
+    stale = []
+    for run_name, cfg in configs:
+        manifest = out_root / run_name / "run.json"
+        if manifest.exists():
+            identity = json.loads(manifest.read_text())
+            if canonical(identity.get("config")) != canonical(cfg) or identity.get("warmup") != warmup:
+                stale.append(run_name)
+    return stale
+
+
 def _release_gpu() -> None:
     gc.collect()
     try:
@@ -184,14 +216,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 0
 
     create_backend = load_factory(grid["backend"])
-    configs = expand_transfer_configs(grid, provenance=lambda m: pinned_provenance(grid, m))
+    weights = surrogate_weights_sha256(grid_surrogates(grid))
+    configs = expand_transfer_configs(
+        grid, provenance=lambda m: pinned_provenance(grid, m, weights))
     out_root = Path(args.output_dir)
+    stale = stale_runs(configs, out_root, args.warmup)
+    if stale:
+        print(f"Code, checkpoint, surrogate weights or settings changed since these runs "
+              f"started: {', '.join(stale)}. Use a new --output-dir.", file=sys.stderr)
+        return 1
     store_dir = out_root / "crafted"
     failed: list[str] = []
 
     # Phase 1: craft. Images do not depend on the target model, so the second
     # model's configs find theirs already stored.
-    crafter = Crafter(store_dir)
+    crafter = Crafter(store_dir, expected_weights=weights)
     for run_name, cfg in configs:
         try:
             made = crafter.precraft(cfg)

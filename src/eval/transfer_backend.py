@@ -43,6 +43,7 @@ Two phases, so surrogate weights never share the ~10 GB MIG slice with a VLM:
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 import os
@@ -370,12 +371,34 @@ def _weights_sha256(module: Any) -> str:
     return h.hexdigest()
 
 
+def surrogate_weights_sha256(names: Any) -> dict[str, str]:
+    """Weight hashes of the named surrogates, loaded one at a time on the CPU.
+
+    The surrogate loaders do not pin a revision, so the run provenance records
+    these hashes, and :class:`Crafter` refuses weights that differ from them.
+    """
+    hashes = {}
+    for name in sorted(set(names)):
+        surrogate = load_surrogate(name, device="cpu")
+        hashes[name] = _weights_sha256(surrogate.model)
+        del surrogate
+    return hashes
+
+
+def _release_cuda() -> None:
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
+
 class Crafter(_Examples):
     """Phase 1: craft attack images on the surrogates; no VLM is loaded.
 
-    Surrogates load lazily on ``device``. Their weight hashes are recorded in
-    ``<store>/surrogates.json`` on first load and checked on every later load,
-    because the surrogate loaders do not pin a revision.
+    Surrogates load lazily on ``device``; :meth:`precraft` frees the ones its
+    config does not use, so only one config's surrogates are on the GPU at a
+    time. Weight hashes are recorded in ``<store>/surrogates.json`` on first
+    load and checked on every later load, and against ``expected_weights``
+    (the run provenance's), because the surrogate loaders do not pin a revision.
     """
 
     def __init__(
@@ -386,11 +409,14 @@ class Crafter(_Examples):
         images_dir: str | Path = "data/images/val2014",
         split: str = "eval",
         device: Optional[str] = None,
+        expected_weights: Optional[dict[str, str]] = None,
     ) -> None:
         super().__init__(images_dir, split)
         self.store = CraftStore(store_dir)
         self.device = device or ("cuda:0" if torch.cuda.is_available() else "cpu")
-        self._surrogates: dict[str, Any] = dict(surrogates or {})
+        self._injected = dict(surrogates or {})
+        self._surrogates: dict[str, Any] = dict(self._injected)
+        self._expected_weights = dict(expected_weights or {})
         self._target_features: dict[str, Tensor] = {}
         self._sources = source_sha256()
 
@@ -406,7 +432,21 @@ class Crafter(_Examples):
             self._surrogates[name] = surrogate
         return self._surrogates[name]
 
+    def _keep_only(self, names: tuple[str, ...]) -> None:
+        """Free loaded surrogates (and their target features) not in ``names``."""
+        dropped = [n for n in self._surrogates if n not in names and n not in self._injected]
+        for name in dropped:
+            del self._surrogates[name]
+            self._target_features.pop(name, None)
+        if dropped:
+            _release_cuda()
+
     def _check_weights(self, name: str, sha: str) -> None:
+        expected = self._expected_weights.get(name)
+        if expected is not None and expected != sha:
+            raise ValueError(
+                f"{name} weights changed since the run provenance was built; rerun to rebuild it"
+            )
         path = self.store.directory / "surrogates.json"
         recorded = json.loads(path.read_text()) if path.exists() else {}
         if name in recorded and recorded[name] != sha:
@@ -482,6 +522,7 @@ class Crafter(_Examples):
         """Craft every image ``config``'s run will ask for; return how many were new."""
         if config["attack"]["name"] == "none":
             return 0
+        self._keep_only(surrogate_names(config["attack"]["name"], config["vision_encoder"]))
         made = 0
         defenses = config["defenses"] if config["adaptive"] else [None]
         for example in self.examples(config):

@@ -122,11 +122,14 @@ class TransferGridConfigTests(unittest.TestCase):
     def test_pinned_provenance_binds_commits_and_sources_per_model(self):
         grid = yaml.safe_load((REPO_ROOT / "configs" / "transfer_grid.yaml").read_text())
         configs = expand_transfer_configs(
-            grid, provenance=lambda m: run_transfer_grid.pinned_provenance(grid, m))
+            grid, provenance=lambda m: run_transfer_grid.pinned_provenance(grid, m, {"w": "1"}))
         by_model = {cfg["model"]: json.loads(cfg["provenance"]) for _, cfg in configs}
         for model, provenance in by_model.items():
             self.assertEqual(provenance["checkpoint"]["revision"], grid["model_revisions"][model])
             self.assertIn("src/attacks/embedding_attack.py", provenance["source_sha256"])
+            self.assertEqual(provenance["surrogate_weights_sha256"], {"w": "1"})
+        self.assertEqual(run_transfer_grid.grid_surrogates(grid),
+                         {"clip-vit-large-patch14-336", *ENSEMBLE, "clip-vit-base-patch16"})
         with self.assertRaisesRegex(ValueError, "unknown grid keys"):
             expand_transfer_configs({**grid, "model_revision": "x"})
 
@@ -203,6 +206,29 @@ class CrafterTests(unittest.TestCase):
             crafter.craft(example, cfg, None, seed=1)
             used = {n for n, s in surrogates.items() if s.calls != before[n]}
             self.assertEqual(used, {name})
+
+    def test_precraft_frees_surrogates_the_config_does_not_use(self):
+        loaded = []
+
+        def fake_load(name, device="cpu"):
+            loaded.append(name)
+            surrogate = _FakeSurrogate(name)
+            surrogate.model = torch.nn.Linear(1, 1)
+            return surrogate
+
+        with mock.patch("src.eval.transfer_backend.load_surrogate", fake_load):
+            crafter = Crafter(self.tmp / "crafted", images_dir=self.img_dir, device="cpu")
+            crafter.precraft(_config(self.manifest, "targeted_ensemble"))
+            self.assertEqual(set(crafter._surrogates), set(ENSEMBLE))
+            crafter.precraft(_config(self.manifest, "clip_spectral",
+                                     vision_encoder="openai/clip-vit-large-patch14-336"))
+            self.assertEqual(set(crafter._surrogates), {"clip-vit-large-patch14-336"})
+            self.assertEqual(crafter._target_features, {})
+            # A loaded surrogate whose weights differ from the provenance is refused.
+            other = Crafter(self.tmp / "other", images_dir=self.img_dir, device="cpu",
+                            expected_weights={"clip-vit-base-patch16": "0" * 64})
+            with self.assertRaisesRegex(ValueError, "weights changed"):
+                other.precraft(_config(self.manifest, "clip_spectral"))
 
     def test_adaptive_defenses_seen_by_the_attack(self):
         self.assertIsInstance(attack_defense(JPEG, 7), BPDADefense)
@@ -315,7 +341,7 @@ class TransferBackendTests(unittest.TestCase):
 class _StubCrafter:
     """Crafter for main(): crafts nothing; clip_spectral fails."""
 
-    def __init__(self, store_dir):
+    def __init__(self, store_dir, expected_weights=None):
         pass
 
     def precraft(self, config):
@@ -361,7 +387,8 @@ def stub_create(config, *, store_dir):
     return _StubBackend(config)
 
 
-@mock.patch("scripts.run_transfer_grid.pinned_provenance", lambda grid, model: "test-provenance")
+@mock.patch("scripts.run_transfer_grid.surrogate_weights_sha256", lambda names: {})
+@mock.patch("scripts.run_transfer_grid.pinned_provenance", lambda grid, model, weights: "test-provenance")
 @mock.patch("scripts.run_transfer_grid.Crafter", _StubCrafter)
 class TransferGridMainTests(unittest.TestCase):
     def _grid(self, tmp: Path, manifest: Path, spectral: bool) -> Path:
@@ -391,6 +418,20 @@ class TransferGridMainTests(unittest.TestCase):
                 self.assertTrue((out / f"{model}__clean" / "results.jsonl").exists())
                 self.assertFalse((out / f"{model}__clip_spectral_1_eps8_std").exists())
             self.assertFalse((out / "summary.csv").exists())
+
+    def test_changed_runs_are_refused_before_crafting(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            manifest, _ = _subset(tmp)
+            out = tmp / "out"
+            grid = self._grid(tmp, manifest, spectral=False)
+            argv = ["--config", str(grid), "--output-dir", str(out), "--warmup", "0"]
+            self.assertEqual(run_transfer_grid.main(argv), 0)
+            with mock.patch("scripts.run_transfer_grid.pinned_provenance",
+                            lambda grid, model, weights: "changed"), \
+                    mock.patch.object(_StubCrafter, "precraft") as precraft:
+                self.assertEqual(run_transfer_grid.main(argv), 1)
+            precraft.assert_not_called()
 
     def test_summary_reads_only_this_grids_run_directories(self):
         with tempfile.TemporaryDirectory() as tmpdir:
