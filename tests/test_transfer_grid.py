@@ -23,6 +23,7 @@ from src.eval.transfer_backend import (
     ENSEMBLE,
     Crafter,
     TransferBackend,
+    _DefendedSurrogate,
     attack_defense,
     check_config,
 )
@@ -58,17 +59,18 @@ def _surrogates():
 
 
 def _subset(tmp: Path) -> tuple[Path, Path]:
-    """Eval example 100 (gray image, "cat") and dev target 200 (red image, "dog")."""
+    """Eval example 100 (gray ramp, "cat") and dev target 200 (red image, "dog")."""
     examples = [
-        VQAExample(10, 100, "What animal?", ["cat"] * 10, "eval", "img10.jpg"),
+        VQAExample(10, 100, "What animal?", ["cat"] * 10, "eval", "img10.png"),
         VQAExample(20, 200, "What animal is it?", ["dog"] * 10, "dev", "img20.jpg"),
     ]
     manifest = save_subset_manifest(examples, tmp / "subset.json", seed=42)
     img_dir = tmp / "images"
     img_dir.mkdir()
-    for ex in examples:
-        color = (200, 20, 20) if ex.split == "dev" else (90, 90, 90)
-        Image.new("RGB", (336, 336), color=color).save(img_dir / ex.image_filename)
+    Image.new("RGB", (336, 336), color=(200, 20, 20)).save(img_dir / "img20.jpg")
+    # A gray ramp, not a flat image, so different crops/pads of it differ.
+    ramp = Image.linear_gradient("L").resize((336, 336)).point(lambda v: 40 + v * 100 // 255)
+    Image.merge("RGB", (ramp, ramp, ramp)).save(img_dir / "img10.png")
     return manifest, img_dir
 
 
@@ -230,6 +232,14 @@ class CrafterTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "weights changed"):
                 other.precraft(_config(self.manifest, "clip_spectral"))
 
+    def test_precraft_refuses_a_store_another_writer_holds(self):
+        from src.eval.runner import _single_writer
+
+        store = self.tmp / "crafted"
+        store.mkdir()
+        with _single_writer(store), self.assertRaisesRegex(RuntimeError, "another writer"):
+            _crafter(self.tmp, self.img_dir).precraft(_config(self.manifest, "targeted_ensemble"))
+
     def test_adaptive_defenses_seen_by_the_attack(self):
         self.assertIsInstance(attack_defense(JPEG, 7), BPDADefense)
         self.assertIsInstance(
@@ -249,34 +259,48 @@ class CrafterTests(unittest.TestCase):
         (example,) = crafter.examples(cfg)
         crafter.craft(example, cfg, None, seed=1)  # caches the target features
         before = {n: surrogates[n].calls for n in ENSEMBLE}
+        seen = {n: [] for n in ENSEMBLE}
+        for name in ENSEMBLE:
+            embed = surrogates[name].embed
+            surrogates[name].embed = (
+                lambda x, embed=embed, name=name: (seen[name].append(x.detach().clone()), embed(x))[1])
         crafter.craft(example, cfg, RRP, seed=1)
         steps = cfg["attack"]["steps"]
         for name in ENSEMBLE:
             self.assertEqual(surrogates[name].calls - before[name], steps * 4)
+            # The 4 draws of one step are different transforms of the same image.
+            first_step = seen[name][:4]
+            self.assertEqual(len(first_step), 4)
+            for i in range(4):
+                for j in range(i + 1, 4):
+                    self.assertFalse(torch.equal(first_step[i], first_step[j]))
         with mock.patch("src.eval.transfer_backend.BPDADefense", wraps=BPDADefense) as bpda:
             adv = crafter.craft(example, cfg, JPEG, seed=1)
         bpda.assert_called_once()
         self.assertGreater((adv - crafter._clean_tensor(example)).abs().max().item(), 0)
 
-    def test_adaptive_clip_spectral_gets_gradients_through_jpeg(self):
+    def test_adaptive_clip_spectral_attacks_through_bpda_jpeg(self):
         cfg = _config(self.manifest, "clip_spectral", adaptive=True, defenses=[JPEG])
-        surrogates = _surrogates()
-        grads = []
-        fake = surrogates["clip-vit-base-patch16"]
-        embed = fake.embed
-
-        def recording_embed(x):
-            # x is the defended image; its gradient is what BPDA passes back.
-            if x.requires_grad:
-                x.register_hook(lambda g: grads.append(g.abs().sum().item()))
-            return embed(x)
-
-        fake.embed = recording_embed
-        crafter = _crafter(self.tmp, self.img_dir, surrogates)
+        crafter = _crafter(self.tmp, self.img_dir)
         (example,) = crafter.examples(cfg)
+        with mock.patch("src.eval.transfer_backend.disrupt",
+                        side_effect=lambda s, x, *a, **k: x.clone()) as disrupt:
+            crafter.craft(example, cfg, JPEG, seed=1)
+        surrogate = disrupt.call_args.args[0]
+        self.assertIsInstance(surrogate, _DefendedSurrogate)
+        self.assertIsInstance(surrogate.defense, BPDADefense)
+        self.assertEqual(type(surrogate.defense.defense).__name__, "JPEGDefense")
+        # The pixels get a nonzero gradient through the real JPEG forward pass.
+        x = crafter._clean_tensor(example).clone().requires_grad_(True)
+        target = torch.tensor([[1.0, 0.0, 0.0]])
+        with mock.patch.object(surrogate.defense.defense, "defend",
+                               wraps=surrogate.defense.defense.defend) as jpeg:
+            score = F.cosine_similarity(surrogate.embed(x), target).sum()
+        jpeg.assert_called_once()
+        (grad,) = torch.autograd.grad(score, x)
+        self.assertGreater(grad.abs().sum().item(), 0)
+        # And the real attack runs end to end within budget.
         adv = crafter.craft(example, cfg, JPEG, seed=1)
-        self.assertTrue(grads)
-        self.assertGreater(min(grads), 0)
         self.assertLessEqual((adv - crafter._clean_tensor(example)).abs().max().item(), EPS + 1e-6)
 
 

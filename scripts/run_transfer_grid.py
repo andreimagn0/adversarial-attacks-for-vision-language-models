@@ -2,7 +2,7 @@
 
 Usage (from repository root, on a GPU node):
     python3 scripts/run_transfer_grid.py --config configs/transfer_grid.yaml \\
-        --output-dir results/transfer
+        --output-dir results/transfer_grid
 
 Every expanded config is checked before any model loads. Then two phases,
 so CLIP surrogates and a VLM are never on the GPU together:
@@ -169,7 +169,7 @@ def expand_transfer_configs(
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", default="configs/transfer_grid.yaml")
-    parser.add_argument("--output-dir", default="results/transfer")
+    parser.add_argument("--output-dir", default="results/transfer_grid")
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)

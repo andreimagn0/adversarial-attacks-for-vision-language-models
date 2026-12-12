@@ -61,7 +61,7 @@ from src.attacks.surrogates import REGISTRY, load_surrogate
 from src.attacks.targeted_ensemble import TargetedEnsembleAttack, image_targets
 from src.defenses import Defense
 from src.eval.dataset import load_subset_manifest
-from src.eval.runner import digest
+from src.eval.runner import _single_writer, digest
 from src.eval.vqa_metric import normalize_answer, vqa_accuracy
 from src.eval.whitebox_backend import ADAPTIVE_FAMILIES, build_defense, pinned_checkpoint
 from src.models import load_model
@@ -523,6 +523,13 @@ class Crafter(_Examples):
         if config["attack"]["name"] == "none":
             return 0
         self._keep_only(surrogate_names(config["attack"]["name"], config["vision_encoder"]))
+        self.store.directory.mkdir(parents=True, exist_ok=True)
+        # One writer per store: two processes would share the .tmp names and
+        # could leave a sidecar holding the other one's checksum.
+        with _single_writer(self.store.directory):
+            return self._precraft_locked(config)
+
+    def _precraft_locked(self, config: dict[str, Any]) -> int:
         made = 0
         defenses = config["defenses"] if config["adaptive"] else [None]
         for example in self.examples(config):

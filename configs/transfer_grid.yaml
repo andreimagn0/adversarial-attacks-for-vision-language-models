@@ -45,7 +45,7 @@ defenses:
 standard_attacks:
   - name: clip_spectral
     vision_encoder: openai/clip-vit-large-patch14-336  # gray-box for LLaVA, black-box for Qwen
-    steps: 50
+    steps: 10  # #20/#21 spectral default (20 copies per step); matches #21's results
     eps_list:
       - 0.00784313725490196  # 2/255
       - 0.01568627450980392  # 4/255
@@ -53,7 +53,7 @@ standard_attacks:
     params: {target: null}
   - name: clip_spectral
     vision_encoder: openai/clip-vit-base-patch16  # black-box surrogate for both targets
-    steps: 50
+    steps: 10  # #20/#21 spectral default (20 copies per step); matches #21's results
     eps_list:
       - 0.03137254901960784  # 8/255
     params: {target: null}
@@ -72,7 +72,7 @@ adaptive_attacks:
   - name: clip_spectral
     vision_encoder: openai/clip-vit-large-patch14-336
     eps: 0.03137254901960784
-    steps: 50
+    steps: 10  # #20/#21 spectral default (20 copies per step); matches #21's results
     params: {target: null}
   - name: targeted_ensemble
     vision_encoder: surrogate_ensemble
