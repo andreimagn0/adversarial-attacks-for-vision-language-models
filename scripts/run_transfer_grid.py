@@ -136,7 +136,7 @@ def expand_transfer_configs(
                     "attack": {
                         "name": atk["name"],
                         "eps": float(eps),
-                        "steps": int(atk["steps"]),
+                        "steps": atk["steps"],  # validate_config refuses a non-integer
                         "params": dict(atk.get("params", {})),
                     },
                 })
@@ -154,7 +154,7 @@ def expand_transfer_configs(
                     "attack": {
                         "name": atk["name"],
                         "eps": float(atk["eps"]),
-                        "steps": int(atk["steps"]),
+                        "steps": atk["steps"],  # validate_config refuses a non-integer
                         "params": dict(atk.get("params", {})),
                     },
                 })

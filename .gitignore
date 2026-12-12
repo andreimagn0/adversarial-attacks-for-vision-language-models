@@ -53,6 +53,7 @@ results/whitebox_sweep/images/
 !results/transfer_grid/
 results/transfer_grid/crafted/
 results/transfer_grid/*/images/
+results/transfer_grid/**/.lock
 # Issue #22 evidence keeps hashes and logs; PNGs stay local
 docs/evidence/**/*.png
 docs/evidence/**/.lock
