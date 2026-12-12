@@ -49,6 +49,11 @@ hf_cache/
 # White-box sweep rows, losses and plot (#18); adversarial PNGs stay local
 !results/whitebox_sweep/
 results/whitebox_sweep/images/
+# Transfer grid rows and summary (#30); crafted PNGs and image caches stay local
+!results/transfer_grid/
+results/transfer_grid/crafted/
+results/transfer_grid/*/images/
+results/transfer_grid/**/.lock
 # Issue #22 evidence keeps hashes and logs; PNGs stay local
 docs/evidence/**/*.png
 docs/evidence/**/.lock

@@ -1,0 +1,82 @@
+# Transfer attack x preprocessing defense grid for Issue #30.
+# Runs on both targets: llava-1.5-7b-4bit and qwen2.5-vl-3b.
+# Expanded and executed by scripts/run_transfer_grid.py -> src.eval.runner.run.
+
+models:
+  - llava-1.5-7b-4bit
+  - qwen2.5-vl-3b
+
+backend: src.eval.transfer_backend:create
+provenance: transfer-grid-v1  # label; the script adds model commits + source hashes
+# Model and processor revisions (branch, tag or commit), resolved to commits
+# once per run. Pinned to the commits #23 (LLaVA) and the white-box grid (Qwen) used.
+model_revisions:
+  llava-1.5-7b-4bit: b234b804b114d9e37bb655e11cbbb5f5e971b7a9
+  qwen2.5-vl-3b: 66285546d2b821cf421d4f5eb2576359d3770cd3
+subset: data/subset_vqav2.json
+seed: 42
+
+# Defenses swept across clean, non-adaptive, and adaptive conditions:
+defenses:
+  - name: none
+    params: {}
+  - name: jpeg
+    params: {quality: 50}
+  - name: jpeg
+    params: {quality: 75}
+  - name: jpeg
+    params: {quality: 90}
+  - name: gaussian_blur
+    params: {sigma: 0.5}
+  - name: gaussian_blur
+    params: {sigma: 1.0}
+  - name: gaussian_blur
+    params: {sigma: 1.5}
+  - name: bit_depth
+    params: {bits: 3}
+  - name: bit_depth
+    params: {bits: 4}
+  - name: bit_depth
+    params: {bits: 5}
+  - name: random_resize_pad
+    params: {scale_min: 0.9, scale_max: 1.1, target_size: 336}
+
+# Standard (non-adaptive) transfer attacks:
+standard_attacks:
+  - name: clip_spectral
+    vision_encoder: openai/clip-vit-large-patch14-336  # gray-box for LLaVA, black-box for Qwen
+    steps: 10  # #20/#21 spectral default (20 copies per step); matches #21's results
+    eps_list:
+      - 0.00784313725490196  # 2/255
+      - 0.01568627450980392  # 4/255
+      - 0.03137254901960784  # 8/255
+    params: {target: null}
+  - name: clip_spectral
+    vision_encoder: openai/clip-vit-base-patch16  # black-box surrogate for both targets
+    steps: 10  # #20/#21 spectral default (20 copies per step); matches #21's results
+    eps_list:
+      - 0.03137254901960784  # 8/255
+    params: {target: null}
+  - name: targeted_ensemble
+    vision_encoder: surrogate_ensemble  # #22 ensemble: CLIP-B/16 + open_clip ViT-L/14
+    steps: 50
+    eps_list:
+      - 0.03137254901960784  # 8/255
+    # Image target (the surrogates have no text encoder): the #22 dev example
+    # 141538003, annotated "dog". No subset image is annotated "banana".
+    params: {target: "dog", target_question_id: 141538003}
+
+# Adaptive transfer variants: the defense runs inside every surrogate pass
+# (BPDA #27 for JPEG/bit depth, real gradient for blur, EOT #28 for random resize/pad):
+adaptive_attacks:
+  - name: clip_spectral
+    vision_encoder: openai/clip-vit-large-patch14-336
+    eps: 0.03137254901960784
+    steps: 10  # #20/#21 spectral default (20 copies per step); matches #21's results
+    params: {target: null}
+  - name: targeted_ensemble
+    vision_encoder: surrogate_ensemble
+    eps: 0.03137254901960784
+    steps: 50
+    # eot_samples: random_resize_pad draws averaged per surrogate and step (#28).
+    params: {target: "dog", target_question_id: 141538003, eot_samples: 5}
